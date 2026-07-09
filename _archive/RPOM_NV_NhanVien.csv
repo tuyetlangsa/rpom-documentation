@@ -1,0 +1,31 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,STF-01,Khai báo sở thích ca làm việc trong tuần,Onboarding + khi đổi nhu cầu cá nhân,FR-MGR-11 (Staff self-service): Set weekly shift preferences (Unavailable / Available / Preferred),Onboarding lần đầu / thay đổi nhu cầu (vd có lịch học mới),Nhân viên có tài khoản,"1. Nhân viên mở phần mềm, vào ""Sở thích của tôi""
+2. Phần mềm hiển thị lưới (thứ trong tuần × ca làm)
+3. Nhân viên đánh dấu mỗi ô:
+   - Không làm được (vd T3 ca tối có lịch học)
+   - Có thể làm
+   - Muốn làm (vd T7 ca tối thích vì đông tip)
+4. Save","- Set tất cả ô ""Không làm được"" → Phần mềm cảnh báo ""bạn sẽ không được xếp ca"", vẫn cho lưu
+- Đổi sở thích sau khi lịch tuần này đã publish → Không ảnh hưởng lịch hiện tại, chỉ áp cho lịch tạo sau
+- Quên update khi có lịch học mới → Sẽ bị xếp ca trùng giờ học → Tự đề xuất đổi ca (STF-03)","Sở thích lưu, thuật toán auto-draft tự động tôn trọng",,,
+2,STF-02,Xem lịch làm việc của mình,Hàng tuần / theo nhu cầu,FR-MGR-11 (Staff self-service): View own published schedule,"Đầu tuần / khi có thông báo lịch update",Lịch đã publish có ca của nhân viên,"1. Nhân viên mở phần mềm, vào ""Lịch của tôi""
+2. Phần mềm hiển thị lịch tuần tới: ngày, ca, vị trí làm
+3. Có thể xem các tuần tiếp theo nếu đã publish","- Chưa có lịch publish cho tuần → Phần mềm hiển thị ""Manager chưa publish lịch""
+- Lịch update giữa chừng → Phần mềm gửi notify, xem lại
+- Có conflict với lịch cá nhân → Tự đề xuất đổi ca (STF-03)
+- Quên xem lịch → Nhận reminder qua notify / email","Nhân viên biết các ca phải làm",,,
+3,STF-03,Yêu cầu đổi ca với đồng nghiệp,Theo nhu cầu cá nhân,FR-MGR-11 (Staff self-service): Raise and respond to shift swap requests,Nhân viên bận đột xuất / có việc cần đổi ca,Nhân viên có ca trong lịch publish,"1. Nhân viên mở ca của mình muốn đổi
+2. Chọn ""Đề xuất đổi ca""
+3. Phần mềm hiển thị danh sách đồng nghiệp + ca của họ trong cùng tuần
+4. Chọn đồng nghiệp muốn đổi với
+5. Gửi yêu cầu
+6. Phần mềm thông báo đồng nghiệp
+7. Đồng nghiệp accept hoặc decline
+8. Nếu accept: yêu cầu chuyển lên manager duyệt (MGR-06)
+9. Manager duyệt → 2 ca hoán đổi; hoặc từ chối → giữ ca cũ
+10. Phần mềm thông báo cả 2 kết quả","- Đồng nghiệp không trả lời lâu → Yêu cầu treo, nhân viên có thể rút lại
+- Đồng nghiệp decline → Yêu cầu kết thúc, thử người khác
+- Manager từ chối → Có lý do, cả 2 biết
+- Rút lại yêu cầu trước khi đồng nghiệp response → Phần mềm cho phép
+- Đồng nghiệp đã có ca khác trùng giờ → Phần mềm không cho propose
+- Cần đổi gấp (vd ngày mai) → Liên hệ trực tiếp manager","Swap được duyệt → 2 ca hoán đổi; hoặc từ chối → giữ ca cũ; cả 2 đều có audit + notify",,,

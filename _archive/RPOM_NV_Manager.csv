@@ -1,0 +1,69 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,MGR-01,Xem báo cáo doanh thu hàng ngày / hàng tuần,Hàng ngày + hàng tuần,FR-MGR-02: Operational reports (Overall Revenue / Detailed Tickets / Item / Category / Top Sellers) with filters + drill-down,Cuối ngày / cuối tuần manager review tình hình kinh doanh,Đã có data từ vận hành,"1. Manager mở module báo cáo
+2. Chọn loại báo cáo (vd Overall Revenue)
+3. Apply filter: khoảng ngày, khu vực, quầy, ca
+4. Phần mềm hiển thị KPI cards + biểu đồ + bảng chi tiết
+5. Drill xuống chi tiết nếu cần (vd click ngày → xem từng bill)
+6. So sánh với cùng kỳ trước","- Không có data trong khoảng → Phần mềm hiển thị ""no data"" placeholder
+- Dataset rất lớn (vd 1 năm) → Phần mềm cảnh báo, gợi ý narrow filter
+- Doanh thu giảm bất thường → Manager nghi data lỗi, drill xuống xem
+- 2 khu vực chênh lệch lớn → So sánh tìm nguyên nhân","Manager nắm tình hình kinh doanh để ra quyết định",,,
+2,MGR-02,Hỏi AI Operations Assistant câu hỏi vận hành,Theo nhu cầu (mọi screen),"FR-MGR-03: AI Operations Assistant (chat sidebar trên mọi ERP screen, tool-bound + RAG + multi-turn + refuse out-of-scope/no-permission). FR-MGR-14: proactive triggers (low-stock + EOD summary).",Manager cần insight nhanh về 1 khía cạnh vận hành (sales / stock / schedule / staff / menu / kitchen) mà không cần tự mở report,"Đang ở bất kỳ screen nào của ERP Web","1. Manager bấm icon AI Operations Assistant ở góc → sidebar slide in
+2. Manager gõ câu hỏi tiếng Việt (vd ""Tuần này có món nào bán chậm hơn tuần trước không?"", ""Còn bao nhiêu kg bò?"", ""Discount distribution là gì?"")
+3. AI agent reason → chọn tool phù hợp (sales/stock/schedule/...) hoặc gọi RAG layer nếu là câu hỏi conceptual
+4. Tool layer check RBAC của Manager → return live data (hoặc RAG retrieve chunks từ Glossary/BR/Process Playbook)
+5. AI trả lời tiếng Việt (~200 từ) + cite source (tool name hoặc doc chunk)
+6. Manager hỏi follow-up multi-turn trong cùng session, AI giữ context
+7. Manager click cited source để drill xuống report/doc tương ứng","- AI service offline / LLM rate-limited → Sidebar báo ""AI Operations Assistant tạm thời không khả dụng"", các screen khác vẫn work
+- Không có data (không tool nào trả về kết quả) → AI nói rõ ""Không có data"" — KHÔNG bịa
+- Câu hỏi ngoài v1 scope (""Dự báo doanh thu năm sau"") → AI từ chối lịch sự + suggest reformulate (refuse out-of-scope ≥90% — NFR-AI-01)
+- Câu hỏi require permission Manager không có → tool layer reject, AI báo ""Bạn không có quyền xem thông tin này""
+- Câu hỏi ambiguous (thiếu counter / date range) → AI hỏi clarifying question thay vì guess
+- Tool call timeout (date range quá lớn) → AI suggest narrower filter, retry 1 lần
+- AI trả lời không thuyết phục / sai → Manager đánh giá lại, có thể báo team cải thiện
+- Câu hỏi mơ hồ → AI hỏi rõ hơn (""bạn muốn xem theo category hay theo thời gian?"")","Manager hiểu data rõ hơn để ra quyết định",,,
+3,MGR-03,Xuất báo cáo Excel / PDF,Theo nhu cầu báo cáo,FR-MGR-04: Export reports to Excel/PDF with filters preserved,Cần báo cáo cho cấp trên / chủ đầu tư / lưu trữ,Đã xem báo cáo + apply filter,"1. Manager mở báo cáo cần xuất, apply filter
+2. Bấm export, chọn Excel hoặc PDF
+3. Phần mềm render file (giữ filter context)
+4. Tải về máy hoặc gửi email","- File quá lớn → Phần mềm cảnh báo, gợi ý narrow filter
+- Format không khớp template công ty → Tự chỉnh sau khi tải
+- Export lỗi (server timeout) → Thử lại / chia chunk
+- Cần định kỳ → Lưu filter, lặp lại nhanh","File báo cáo tải về thành công",,,
+4,MGR-04,Lên lịch làm việc tuần cho nhân viên,Hàng tuần,"FR-MGR-05: Define Schedule Templates (headcount per day × shift × position)
+FR-MGR-06: Generate draft schedule with labor caps (44h/wk, 8h/day, 12h rest, 1 day off)
+FR-MGR-07: Edit + publish schedule + notify affected staff",Đầu tuần / sắp tới tuần mới,Có template lịch + nhân viên đã set sở thích ca,"1. Manager mở quản lý lịch
+2. Chọn template + khoảng ngày
+3. Bấm tạo nháp tự động
+4. Phần mềm chạy thuật toán điền nhân viên (tôn trọng sở thích + luật lao động)
+5. Manager review nháp: chỗ trống, cảnh báo vi phạm
+6. Sửa tay (drag-drop) nếu cần
+7. Publish lịch
+8. Phần mềm gửi notification tới nhân viên bị ảnh hưởng","- Không đủ nhân viên cho 1 ô → Phần mềm để trống + flag understaffed, manager tự điền hoặc tuyển
+- Tuần mới overlap với lịch publish hiện có → Phần mềm chặn (BR-SC1)
+- Cần override luật lao động (OT đặc biệt) → Cho phép có cảnh báo, ghi audit
+- Cần regenerate vì sai → Scrap nháp, tạo lại
+- Lịch lớn (vd 100 nhân viên) → Tốc độ tạo nháp chậm","Lịch publish, tất cả nhân viên thấy lịch của mình",,,
+5,MGR-05,Sửa lịch đã publish khi có thay đổi đột xuất,Theo nhu cầu,FR-MGR-07: Edit + publish schedule + notify affected staff on change,Nhân viên báo nghỉ ốm / đông khách bất thường,Lịch đã publish,"1. Manager mở lịch publish
+2. Sửa ô bị ảnh hưởng (drag-drop đổi người / thêm người / đổi ca)
+3. Save
+4. Phần mềm tự gửi notification tới nhân viên bị ảnh hưởng","- Sửa khiến tổng giờ vi phạm luật → Phần mềm cảnh báo, override với audit
+- Sửa quá sát ngày làm → Nhân viên không kịp chuẩn bị → Tuỳ tình hình
+- Sửa nhiều ô cùng lúc → Phần mềm update batch
+- Không tìm được người thay thế → Bỏ trống, manager tự bù","Lịch update, nhân viên biết và phản hồi",,,
+6,MGR-06,Duyệt yêu cầu đổi ca giữa nhân viên,Theo yêu cầu,FR-MGR-09: Approve/reject Shift Swap Request once both staff agreed,2 nhân viên đã thỏa thuận swap,Có swap request PENDING_MANAGER,"1. Manager mở queue duyệt swap
+2. Phần mềm hiển thị chi tiết: A có ca X, B có ca Y, muốn đổi
+3. Manager kiểm coverage: sau swap có đủ người
+4. Manager kiểm vi phạm: ai bị quá giờ không
+5. Duyệt hoặc từ chối có lý do
+6. Phần mềm thông báo cả 2 nhân viên","- Swap tạo vi phạm luật → Phần mềm cảnh báo, manager quyết override
+- Swap không cân (ca sáng đổi ca tối khác level) → Manager quyết
+- 1 trong 2 rút lại trước duyệt → Phần mềm huỷ swap
+- Nhiều yêu cầu cùng lúc → Manager xử lần lượt","Swap APPROVED → 2 ca hoán đổi; hoặc REJECTED → giữ ca cũ; cả 2 trường hợp có audit + notify",,,
+7,MGR-07,Duyệt cho thu ngân mở lại bill đã đóng,Hiếm,FR-MGR-10: Authorize exceptions (special discounts / bill reopens / schedule overrides),Thu ngân yêu cầu mở lại bill,Bill đã đóng cần sửa,"1. Thu ngân gửi yêu cầu mở lại + lý do
+2. Manager xem chi tiết bill + lý do
+3. Manager xác nhận (password / approval code)
+4. Phần mềm cho thu ngân mở bill để sửa
+5. Audit đầy đủ: ai yêu cầu, ai duyệt, sửa gì","- Lý do không hợp lý → Manager từ chối
+- Bill quá cũ → Phần mềm chặn mở lại
+- Đã mở lại trước đó → Cần Owner duyệt nếu mở lần 2+
+- Manager đang bận → Thu ngân phải chờ","Bill được mở lại để sửa, audit đầy đủ trách nhiệm",,,

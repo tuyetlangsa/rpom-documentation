@@ -1,0 +1,41 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,KIT-01,Nhận order mới đến,Liên tục trong ca,"FR-KS-01: KDS real-time display (grouped by table + time, with notes)
+FR-KS-02: Notify Kitchen Staff on new Order arrival",Nhân viên phục vụ gửi order tới bếp,Bếp đang hoạt động trong ca,"1. Phần mềm KDS hiện thông báo + âm thanh có order mới
+2. Bếp đọc trên màn hình: các món, số lượng, ghi chú, modifier
+3. Phân chia công việc cho các thành viên bếp theo chuyên môn","- Nhiều order cùng lúc, bếp bận → Sắp xếp ưu tiên (đợi lâu nhất, nhanh nhất, ...)
+- Combo phức tạp → Phối hợp nhiều người
+- Ghi chú không rõ (""ít cay"" mức nào) → Hỏi lại phục vụ
+- Order trùng món với bill khác → Có thể nấu batch
+- Bếp quá tải → Báo phục vụ thông tin thời gian chờ","Bếp biết món cần nấu, đã phân công",,,
+2,KIT-02,Bắt đầu nấu một món,Mỗi món,FR-KS-03: Advance item cooking status (New → In Progress → Done),Bếp bắt đầu xử lý 1 món cụ thể,Đã nhận order chứa món này,"1. Lấy nguyên liệu cần thiết
+2. Sơ chế / chuẩn bị
+3. Nấu theo công thức + ghi chú modifier
+4. Bếp cập nhật trên phần mềm trạng thái món PENDING → PROCESSING","- Hết nguyên liệu giữa lúc nấu → Báo hết (KIT-05), huỷ món hoặc thay nguyên liệu
+- Nấu sai → Đổ bỏ, làm lại, ghi waste
+- Bếp quá tải, nấu chậm → Báo phục vụ
+- Mất điện / cháy gas → Báo manager, dừng nấu","Món đang nấu, trạng thái trên phần mềm = PROCESSING",,,
+3,KIT-03,Báo món xong và đặt ở khu vực giao,Mỗi món,FR-KS-03: Advance item cooking status (PROCESSING → READY),Bếp nấu xong 1 món,Đang nấu món đó,"1. Plate món đẹp
+2. Đặt ở khu vực giao bếp (pass)
+3. Bếp cập nhật trên phần mềm trạng thái PROCESSING → READY
+4. Phần mềm báo phục vụ ra lấy","- Món nguội nhanh, phục vụ không lấy ngay → Báo gấp, giữ ấm
+- Phục vụ bận → Bếp gọi quản lý ca / tự bưng nếu cấp bách
+- Sai trình bày → Sửa trước khi giao","Món sẵn sàng giao, phần mềm trạng thái = READY",,,
+4,KIT-04,Xác nhận món đã giao cho khách,Mỗi món,FR-KS-03: Advance item cooking status (READY → DONE),Phục vụ đã bưng món ra bàn khách,Món đã ở khu vực giao,"1. Phục vụ bưng món ra bàn
+2. Phục vụ cập nhật trên phần mềm trạng thái READY → DONE","- Khách trả lại món → Bếp làm lại, ghi nhận
+- Món rớt trên đường bưng → Bếp làm lại, ghi waste","Lượt phục vụ 1 món hoàn tất, status = DONE",,,
+5,KIT-05,Báo món tạm hết hàng,Theo phát hiện,FR-KS-04: Mark item unavailable → raise out-of-stock alert to FOH and Cashier,Bếp phát hiện hết nguyên liệu / món không làm được,Item đang available trong menu,"1. Bếp mở phần mềm, toggle ""hết hàng"" cho món
+2. Phần mềm broadcast tới phục vụ + thu ngân: món X tạm hết
+3. Phục vụ ngừng order món đó (phần mềm ẩn món khỏi menu)
+4. Bill đang có món X chưa nấu xong → phục vụ báo khách + xử lý (OS-06)
+5. Khi nhập kho mới về → bếp bật lại toggle","- Món X là thành phần combo → Combo cũng phải tạm dừng order (phần mềm tự logic)
+- Đã có bill đang chờ món X (gửi rồi nhưng chưa nấu) → Bếp báo phục vụ huỷ / đổi
+- Nhiều món hết cùng lúc → Toggle riêng từng cái
+- Nhân viên cố add món vẫn được? → Phần mềm chặn vì đã đánh dấu hết
+- Đã có khách đang ăn món X rồi mới phát hiện hết → Không xử lý hệ thống","Món ẩn khỏi order mới, bill ảnh hưởng được alert real-time",,,
+6,KIT-06,Theo dõi và xử lý món đang trễ,Liên tục,FR-KS-05: Track preparation time + highlight delayed orders with alerts,Có món đang nấu vượt thời gian dự kiến,Có món ở trạng thái PROCESSING,"1. Phần mềm tự đánh dấu ""trễ"" khi quá ngưỡng thời gian
+2. KDS hiển thị cảnh báo nổi bật (highlight đỏ)
+3. Bếp ưu tiên xử lý món trễ
+4. Phục vụ thấy → báo khách","- Bếp quá tải, không cải thiện → Phục vụ xin lỗi + giảm giá / món thay thế
+- Trễ vì hết nguyên liệu giữa chừng → Báo phục vụ huỷ + đề xuất thay thế (KIT-05)
+- Nhiều món trễ cùng lúc → Ưu tiên món đợi lâu nhất
+- Trễ vì khách yêu cầu phức tạp (cá hấp 30 phút) → Đã báo khách từ đầu","Bếp xử lý món trễ trước, giảm thời gian khách chờ",,,

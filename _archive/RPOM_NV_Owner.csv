@@ -1,0 +1,59 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,OWN-01,Setup bố cục không gian nhà hàng,Setup ban đầu + khi mở rộng,"FR-OWN-01: Manage Counter / Area / Table + visual floor plan editor (shape + seat count)
+FR-OWN-02: Per-area service charge % + before/after-tax rule",Setup nhà hàng lần đầu / khi cải tạo,Owner có quyền truy cập setup,"1. Owner mở phần setup không gian
+2. Tạo các quầy (vd Lễ Tân, Quầy Bar)
+3. Mỗi quầy → tạo khu vực (vd Tầng 1, Sân vườn, VIP)
+4. Mỗi khu vực → tạo bàn (số bàn, mỗi bàn có shape + số ghế)
+5. Set % phụ phí cho mỗi khu vực (vd VIP 10%)
+6. Phần mềm cho vẽ sơ đồ bàn trực quan (drag-drop)","- Đổi % SC khi đang có bill mở → Áp cho bill mới, bill cũ giữ snapshot
+- Xoá bàn đang có bill → Phần mềm chặn xoá, soft-delete + ẩn
+- Khu vực mới thêm sau → Áp dụng từ giờ trở đi
+- Đổi tên bàn → Audit log ghi nhận","Cơ cấu không gian setup xong, sẵn sàng vận hành",,,
+2,OWN-02,Setup menu nhà hàng (món + combo + modifier),Onboarding + khi đổi menu,"FR-OWN-03: Manage menu categories (parent–child hierarchy)
+FR-OWN-04: Define items SINGLE / SET_MENU (name/image/unit/VAT/availability)
+FR-OWN-05: Build reusable Choice Categories with modifier rules
+FR-OWN-06: Assign each item 1 main category + N sub-categories",Setup menu lần đầu / mỗi khi đổi menu,Owner có quyền,"1. Owner tạo các nhóm món hierarchy (Món chính > Phở > Phở Bò)
+2. Tạo món SINGLE hoặc combo SET_MENU
+3. Với combo: định nghĩa thành phần chính + đính kèm Choice Category với modifier
+4. Phần mềm cho set rule min/max cho mỗi nhóm modifier
+5. Set hiển thị menu theo khu vực (menu_path)
+6. Set giá cho từng món trong bảng giá active","- Xoá món đang có trong bill → Soft delete, history giữ
+- Đổi giá món → Bill cũ giữ snapshot, bill mới dùng giá mới
+- Tạo combo với thành phần đã ẩn → Phần mềm cảnh báo, không cho lưu
+- Modifier trùng tên giữa các Choice Category → Phần mềm cho phép (scope khác)
+- Đổi menu giữa giờ phục vụ → Bill đang mở vẫn order được món cũ","Menu hiển thị POS đúng theo cấu hình",,,
+3,OWN-03,Setup chính sách giá (bảng giá + rule áp dụng),Setup ban đầu + theo mùa,"FR-OWN-07: Create multiple Price Tables with rules (time / area / season)
+FR-OWN-08: Activate/deactivate Price Table without losing historical prices",Setup pricing / Happy Hour / khuyến mãi mùa lễ,Có menu items,"1. Owner tạo các bảng giá (vd Thường, Happy Hour Bar 17-19h, Combo Tết)
+2. Mỗi bảng → set rule active: theo giờ / khu vực / mùa
+3. Phần mềm cho set giá cho từng món trong từng bảng
+4. Active/deactivate bảng khi cần","- 2 bảng overlap rule → Theo priority hoặc bảng active sau
+- Đổi giá khi bill mở → Bill cũ giữ snapshot
+- Quên active bảng → Item không có giá → ẩn khỏi POS
+- Happy Hour qua giờ → Phần mềm tự revert về bảng thường","Giá áp đúng strategy, đổi bằng 1 toggle",,,
+4,OWN-04,Setup khuyến mãi / giảm giá,Theo chương trình marketing,FR-OWN-09: Define Discount Policies (bill-level / quantity-based + auto-apply + day-of-week),Tạo chương trình khuyến mãi,Có menu + bảng giá,"1. Owner tạo Discount Policy
+2. Set loại: cấp bill (Ticket-level) hoặc theo số lượng (quantity-based)
+3. Set điều kiện áp dụng (vd bill ≥ 500k tại Khu A → giảm 50k)
+4. Set auto-apply hoặc manual
+5. Set ngày trong tuần áp dụng
+6. Active khuyến mãi","- 2 khuyến mãi cùng áp 1 bill → Theo rule stacking
+- Khuyến mãi hết hạn → Phần mềm tự deactivate
+- Điều kiện quá cao không ai đạt → Owner sửa
+- Gây lỗ → Owner review, deactivate","Khuyến mãi áp đúng khi điều kiện match",,,
+5,OWN-05,Setup phân quyền + tài khoản nhân viên,Onboarding + thay đổi cơ cấu,"FR-OWN-10: Manage Roles, Permission Groups, per-account permission overrides
+FR-OWN-11: Manage staff accounts (create / edit / assign role / reset password / lock-unlock)",Onboard nhân viên mới / thay đổi cơ cấu phòng ban,Owner có quyền,"1. Review các Permission + Permission Group đã seeded
+2. Tạo Role (vd Thu ngân, Phục vụ, Bếp, Manager) → tick các nhóm quyền
+3. (Optional) Override quyền của role (loại bỏ 1 permission cụ thể)
+4. Tạo Staff Account → gán 1 Role
+5. (Optional) Override quyền của tài khoản
+6. Gán Staff vào 1+ quầy họ access được","- Khoá tài khoản đang trong ca → Họ finish ca hiện tại, không mở mới được
+- Reset password → Phần mềm cấp link / mã tạm
+- Đổi role giữa lúc làm → Có hiệu lực khi login lại
+- Nhân viên nghỉ → Disable tài khoản, không xoá","RBAC + tài khoản sẵn sàng, nhân viên login đúng scope",,,
+6,OWN-06,Setup ca làm việc + phương thức thanh toán + bếp,Setup ban đầu + thay đổi,FR-OWN-12: Configure payment methods / shifts / kitchen stations / restaurant profile,Setup operational config / khi đổi giờ mở cửa / đổi đối tác,Owner có quyền,"1. Tạo các ca (vd Sáng 6-14h, Tối 14-22h, Đêm 22-2h)
+2. Tạo phương thức thanh toán (Cash, QR VNPay, QR MoMo)
+3. Tạo các bếp con (Bếp Nóng, Bếp Lạnh, Bar, Pha chế)
+4. Gán item / nhóm món vào bếp tương ứng (routing)
+5. Tạo danh sách lý do huỷ (Cancellation Reason)","- Đổi định nghĩa ca giữa chừng → Áp cho lịch tạo mới, lịch publish giữ cũ
+- Disable payment method đang dùng → Bill đang xử lý finish được, bill mới không dùng được
+- Đổi routing món sang bếp khác → Áp cho order mới
+- Xoá lý do huỷ đã dùng historical → Soft delete, history giữ","Operational config ready cho vận hành",,,

@@ -1,0 +1,64 @@
+[BE/FE] US-CSH-01 — Open shift đếm tiền đầu ca
+[BE/FE] US-CSH-13 — Close shift đếm tiền + variance
+[BE/FE] US-RSV-01 — Floor plan chiếu tới giờ hẹn
+[BE/FE] US-RSV-02 — Tạo reservation
+[BE/FE] US-RSV-03 — Xem danh sách reservation
+[BE/FE] US-RSV-04 — Seat khách từ reservation
+[BE/FE] US-RSV-05 — Huỷ reservation
+[BE/FE] US-RSV-06 — Cảnh báo bàn có đặt trước
+[BE/FE] US-OS-01 — Xem floor plan các bàn
+[BE/FE] US-OS-02 — Mở bill mới cho bàn
+[BE/FE] US-OS-03 — Duyệt menu theo category / search
+[BE/FE] US-OS-04 — Thêm item vào bill
+[BE/FE] US-OS-05 — Configure SET_MENU
+[BE/FE] US-OS-06 — Edit/remove item trước khi gửi bếp
+[BE/FE] US-OS-07 — Gửi order tới bếp
+[BE/FE] US-OS-08 — Xem real-time bill chi tiết
+[BE/FE] US-OS-09 — Cancel item sau khi gửi bếp
+[BE/FE] US-OS-10 — Transfer bill sang bàn khác
+[BE/FE] US-OS-11 — Merge nhiều bill
+[BE/FE] US-OS-12 — Notify item out-of-stock
+[BE/FE] US-OS-13 — Tạo QR cho khách tự order
+[BE/FE] US-KS-01 — KDS notify order mới
+[BE/FE] US-KS-02 — KDS xem chi tiết order
+[BE/FE] US-KS-03 — Update cooking status
+[BE/FE] US-KS-04 — Xem item bị cancel highlight
+[BE/FE] US-KS-05 — Alert item delayed
+[BE/FE] US-KS-06 — Toggle availability item
+[BE/FE] US-KS-07 — Xem history order trong ca
+[BE/FE] US-CSH-02 — Floor plan + list active bills
+[BE/FE] US-CSH-03 — Mở bill xem summary
+[BE/FE] US-CSH-04 — Apply discount policies
+[BE/FE] US-CSH-05 — Print bill tạm
+[BE/FE] US-CSH-06 — Process payment tiền mặt
+[BE/FE] US-CSH-07 — Xử lý QR payment
+[BE/FE] US-CSH-08 — Multi-transaction
+[BE/FE] US-CSH-09 — Nhập info khách VAT invoice
+[BE/FE] US-CSH-10 — Confirm payment + close bill
+[BE/FE] US-CSH-11 — Print/reprint receipt
+[FE] US-CSH-14 — Cashier xem floor plan counter
+[FE] US-CSH-15 — Cashier mở bill mới tại bàn
+[FE] US-CSH-16 — Cashier take order tại quầy
+[FE] US-CSH-17 — Cashier edit/cancel/transfer/merge
+[FE] US-CSH-18 — Chuyển nhanh order↔payment
+[FE] US-CSH-19 — Cashier tạo QR khách tự order
+[BE/FE] US-MGR-01 — Dashboard real-time
+[BE/FE] US-MGR-03 — Duyệt discount đặc biệt
+[BE/FE] US-MGR-04 — Floor plan real-time
+[BE/FE] US-MGR-05 — Shift report khi đóng ca
+[BE/FE] US-MGR-06 — Xem audit log bill
+[BE/FE] US-MGR-07 — Notification cảnh báo
+[BE/FE] US-GST-01 — Guest quét QR mở menu
+[BE/FE] US-GST-02 — Guest thêm món + real-time
+[BE/FE] US-GST-03 — Guest sửa/xoá món cart chung
+[BE/FE] US-GST-04 — Guest gửi bếp
+[BE/FE] US-GST-05 — Guest xem tổng tiền bill
+[BE] US-SYS-01 — Auto-route order tới KDS station
+[BE] US-SYS-02 — Auto tính total
+[BE] US-SYS-03 — Auto apply discount
+[BE] US-SYS-04 — Track prep time + alert delay
+[BE] US-SYS-05 — Push real-time notification
+[BE] US-SYS-06 — Validate business rules
+[BE] US-SYS-07 — Ghi audit log
+[BE] US-SYS-09 — Revoke guest token khi ticket closed
+[BE] US-SYS-10 — Broadcast cart events WS

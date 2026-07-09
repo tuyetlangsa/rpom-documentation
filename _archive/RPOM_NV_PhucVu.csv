@@ -1,0 +1,82 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,OS-01,Đón khách walk-in và mở bill cho bàn,Mỗi lượt khách walk-in,"FR-OS-01: Floor plan scoped to counter (live status + area filter)
+FR-OS-02: Open Ticket on table + guest count",Khách bước vào nhà hàng (không có đặt bàn trước),Có bàn trống / chỗ tiếp khách,"1. Đón khách tại cửa, hỏi số người
+2. Phục vụ mở phần mềm xem sơ đồ bàn (scoped theo counter, có filter theo khu)
+3. Dẫn khách đến bàn còn trống phù hợp
+4. Phục vụ mở bill cho bàn trong phần mềm, ghi số khách
+5. Đưa menu","- Hết bàn → Mời khách đợi, báo thời gian dự kiến
+- Bàn vừa trống chưa dọn → Đợi dọn hoặc bàn khác
+- Khách yêu cầu bàn cụ thể → Đáp ứng nếu có, đề xuất alternative
+- Bàn có reservation sắp tới → Phần mềm cảnh báo, đề xuất bàn khác hoặc cho phép nếu khách OK ăn nhanh
+- Nhóm đông hơn dự kiến → Đổi bàn lớn hơn hoặc ghép bàn","Khách vào bàn, bill mở, sẵn sàng order",,,
+2,OS-02,Lấy order món từ khách tại bàn,Mỗi lượt khách,"FR-OS-03: Add CartItems with quantity, modifiers, notes, SET_MENU config
+FR-OS-04: Edit/remove CartItems while in DRAFT",Khách đã sẵn sàng gọi món,Bill đã mở,"1. Tới bàn, hỏi khách
+2. Khách chọn món
+3. Phục vụ duyệt menu trên phần mềm (menu filter theo Area)
+4. Add món: số lượng, ghi chú (ít cay, không hành, ...)
+5. Với combo: cấu hình thành phần + chọn modifier (phần mềm validate min/max)
+6. Đọc lại order với khách để xác nhận","- Khách chọn món không có trong menu → Gợi ý món tương tự
+- Khách chọn món đang hết → Phần mềm đã ẩn món, gợi ý thay thế
+- Order phức tạp (vd phở không bánh, nhiều thịt, thêm trứng) → Ghi chú chi tiết
+- Combo vi phạm min/max → Phần mềm cảnh báo, yêu cầu điều chỉnh
+- Ghi nhầm → Sửa trước khi gửi bếp
+- Nhân viên không nhớ hết → Dùng tablet, đọc lại confirm","Order ghi nhận đầy đủ, chính xác, sẵn sàng gửi bếp",,,
+3,OS-03,Gửi order cho bếp,Mỗi lần khách order,FR-OS-05: Send Order to kitchen + real-time Ticket view,Khách đã xác nhận order,Order đã được ghi nhận đầy đủ,"1. Review lần cuối với khách
+2. Phục vụ bấm gửi
+3. Phần mềm gửi order tới KDS bếp tức thì
+4. Phần mềm cập nhật bill real-time","- Mất mạng → Phần mềm lưu local, retry khi có lại (idempotent, không double-send)
+- Khách đổi ý ngay sau khi gửi → Còn cơ hội huỷ nếu bếp chưa nấu (OS-06)
+- Bếp quá tải → Báo khách thời gian chờ","Order chuyển bếp, khách chờ món",,,
+4,OS-04,Theo dõi trạng thái món đang nấu,Theo nhu cầu,"FR-OS-05: Real-time Ticket view
+FR-KS-03: Status workflow (PENDING → PROCESSING → READY → DONE)",Khách hỏi món đến đâu rồi,Bill đang mở có món đã gửi bếp,"1. Phục vụ mở bill khách
+2. Phần mềm hiển thị trạng thái từng món real-time
+3. Báo khách tiến độ","- Món delay quá lâu → Hỏi bếp, báo khách xin lỗi
+- Khách phàn nàn chậm → Đề xuất món thay thế / giảm giá nhẹ
+- Phần mềm đánh dấu món ""trễ"" → KDS bếp hiện cảnh báo","Khách biết tình trạng món, yên tâm",,,
+5,OS-05,Mang món ra bàn cho khách,Mỗi món xong,"FR-OS-05: Real-time Ticket view (xem món sẵn sàng giao)
+FR-KS-03: Status workflow (mark DONE khi đã giao)",Bếp báo món sẵn sàng giao,Món đã ở khu vực giao (pass),"1. Phục vụ thấy trên phần mềm món ở trạng thái READY
+2. Lấy món từ pass
+3. Kiểm: đúng bàn, đúng món, đúng modifier
+4. Bưng ra bàn khách
+5. Đánh dấu trên phần mềm món đã giao (DONE)","- Món sai → Trả bếp, làm lại, ghi nhận
+- Khách không có ở bàn → Đặt lên bàn, báo khi về
+- Bưng món rớt → Báo bếp làm lại, ghi waste
+- Nhầm bàn → Xin lỗi, đem qua bàn đúng
+- Món nguội → Báo bếp làm lại nếu khách phàn nàn","Khách nhận được món, phần mềm cập nhật trạng thái",,,
+6,OS-06,Huỷ món (sau khi đã gửi bếp),Theo nhu cầu / lỗi,FR-OS-07: Receive out-of-stock alerts + cancel affected items with reason,Khách đổi ý / bếp hết nguyên liệu / nhân viên ghi sai,Món đã gửi bếp,"1. Phục vụ mở bill, chọn món cần huỷ
+2. Phần mềm yêu cầu chọn lý do huỷ (từ danh sách Cancellation Reason)
+3. Confirm huỷ
+4. Phần mềm thông báo bếp dừng (nếu chưa nấu xong)
+5. Bill update (trừ giá món đó)","- Bếp đã nấu → Vẫn huỷ được, ghi waste, bill có thể vẫn trừ tiền (manager judgment)
+- Khách đã ăn 1 phần → Manager judgment
+- Món là phần combo → Huỷ cả combo hoặc thay thành phần
+- Huỷ vì khách phàn nàn → Báo bếp cải thiện
+- Huỷ vì serve nhầm → Bưng lại bếp","Món huỷ, bill update, lý do auditable",,,
+7,OS-07,Chuyển bill sang bàn khác (transfer),Theo yêu cầu khách,FR-OS-06: Table operations (transfer / merge / split),Khách muốn đổi bàn,Bàn đích còn trống,"1. Phục vụ mở phần mềm
+2. Chọn bàn đích từ danh sách trống
+3. Phần mềm chuyển bill sang bàn mới
+4. Bàn cũ → trống, bàn mới → occupied
+5. Bếp được báo số bàn mới","- Bàn đích đã Occupied → Phần mềm reject, đề xuất bàn khác
+- Bàn đích có reservation sắp tới → Phần mềm cảnh báo
+- Chuyển bàn khi đang nấu → Không ảnh hưởng status món, bếp biết bàn mới
+- Khách đã ăn 1 phần → Vẫn chuyển được
+- 2 nhân viên cùng chuyển sang cùng bàn → Phần mềm xử lý race (cái nào confirm trước thắng)","Bill ở bàn mới, audit đầy đủ",,,
+8,OS-08,Tạo đặt bàn qua điện thoại,Theo nhu cầu khách,FR-OS-08: Create reservation from phone call (date/time/name/phone/guests) + show projected table availability,Khách gọi điện đặt bàn trước,Phục vụ có quyền tạo reservation,"1. Nhận cuộc gọi
+2. Hỏi: tên khách, SĐT, số người, giờ đến, yêu cầu đặc biệt
+3. Phục vụ nhập vào phần mềm
+4. Phần mềm project table availability tại giờ khách muốn (xét reservation hiện có + buffer)
+5. Đề xuất bàn phù hợp
+6. Confirm với khách
+7. Phần mềm ghi nhận reservation","- Khách muốn bàn cụ thể → Cố gắng đáp ứng nếu còn trống
+- Không có bàn trống → Đề xuất giờ khác hoặc từ chối lịch sự
+- Khách không cung cấp đủ thông tin → Tối thiểu cần SĐT
+- Đặt giờ trong quá khứ → Phần mềm validate, hỏi lại
+- Đặt giờ quá xa (vd 6 tháng) → Vẫn nhận, flag review
+- Khách hung dữ → Note trong reservation","Reservation tạo, bàn được giữ quanh giờ khách đến",,,
+9,OS-09,Tiếp nhận thông báo món hết hàng,Theo phát hiện của bếp,FR-OS-07: Receive real-time out-of-stock alert + cancel affected items,Bếp báo hết nguyên liệu của 1 món,Có bill đang có món bị hết,"1. Phục vụ nhận thông báo real-time từ phần mềm: món X tạm hết
+2. Phần mềm chỉ ra các bill đang có món X chưa nấu xong
+3. Báo khách: món hết, đề xuất thay thế hoặc huỷ
+4. Xử lý theo ý khách (huỷ / đổi món / hoàn tiền nếu đã trả)","- Khách đã đợi lâu mới báo hết → Xin lỗi, giảm giá / tặng món nhỏ
+- Món hết là combo → Huỷ combo hoặc thay thành phần
+- Nhiều món hết cùng lúc → Xử lý từng cái
+- Khách giận → Giải thích lịch sự, compensation","Khách biết, không bị chờ vô vọng",,,

@@ -1,0 +1,123 @@
+STT,Mã,Tên nghiệp vụ,Tần suất,Tính năng phần mềm liên quan,Tình huống thực tế,Tiền điều kiện,Các bước nghiệp vụ,Tình huống ngoại lệ trong thực tế,Kết quả mong đợi,Trạng thái test,Tester,Ghi chú
+1,CSH-01,Mở ca làm việc của thu ngân,1 lần / ca,FR-CSH-01: Mở/đóng ca + đếm tiền theo mệnh giá + báo cáo variance,"Đầu ca, thu ngân đến quầy bắt đầu làm việc","Có ca làm việc được phân lịch, thu ngân đến đúng giờ","1. Thu ngân đến quầy, lấy két tiền
+2. Đếm tiền trong két theo từng mệnh giá (500k, 200k, 100k, 50k, ...)
+3. Nhập vào phần mềm số lượng từng mệnh giá
+4. Phần mềm tính tổng tiền mở ca
+5. Sẵn sàng nhận thanh toán khách","- Tiền không khớp báo cáo ca trước → Báo manager, ghi nhận chênh lệch, vẫn mở được ca
+- Thu ngân có ca khác chưa đóng → Phần mềm chặn, yêu cầu đóng ca cũ trước
+- Số tiền mở ca cao bất thường (vd 50 triệu) → Yêu cầu manager xác nhận, vẫn cho qua nhưng flag audit","Ca mở thành công với số dư tiền mặt được ghi nhận, sẵn sàng nhận thanh toán",,,
+2,CSH-02,Đóng ca làm việc của thu ngân,1 lần / ca,FR-CSH-01: Mở/đóng ca + đếm tiền theo mệnh giá + báo cáo variance,Cuối ca hoặc bàn giao ca tiếp theo,Đang trong ca làm việc,"1. Tổng kết tiền thu trong ca: tiền mặt thu được, QR thu được, số bill xử lý
+2. Phần mềm tính tiền mặt dự kiến = mở ca + tổng tiền mặt thu
+3. Thu ngân đếm tiền thực tế trong két theo mệnh giá, nhập vào phần mềm
+4. Phần mềm so sánh thực tế vs dự kiến, tính chênh lệch
+5. Nếu chênh lệch lớn, ghi lý do (đếm sai, trả nhầm tiền thừa, ...)
+6. Đóng ca","- Còn QR pending → Phần mềm chặn đóng, yêu cầu xử lý/huỷ trước
+- Chênh lệch lớn (>500k) → Cần manager xác nhận trước khi đóng
+- Còn bill khách chưa thanh toán → Vẫn cho đóng, bill chuyển ca sau xử lý
+- Mất điện / app crash giữa lúc đóng → Phần mềm giữ state đã nhập, resume sau khi có điện","Ca đóng + báo cáo variance + audit đầy đủ",,,
+3,CSH-03,Xử lý thanh toán bằng tiền mặt,Mỗi bill,"FR-CSH-02: Review bill (subtotal/VAT/SC/discount/total)
+FR-CSH-03: Multi-method payment
+FR-CSH-04: Calculate change + track QR status","Khách yêu cầu thanh toán, chọn tiền mặt","Bill đã mở, đã có món được phục vụ","1. Thu ngân mở bill khách yêu cầu
+2. Phần mềm hiển thị chi tiết bill (subtotal, VAT, phụ phí, tổng)
+3. Thu ngân in bill tạm cho khách xem
+4. Khách đưa tiền
+5. Thu ngân nhập số tiền nhận vào phần mềm
+6. Phần mềm tính tiền thừa nếu khách trả dư
+7. Trả tiền thừa cho khách
+8. Đóng bill, in receipt chính thức","- Khách trả thiếu → Phần mềm không cho đóng bill, chờ khách bổ sung
+- Nghi tờ tiền giả → Thu ngân kiểm, từ chối nếu giả
+- Không có tiền lẻ → Mượn két khác hoặc nói khách
+- Mất điện giữa lúc thu tiền → Ghi tay, nhập lại sau","Bill đóng, tiền mặt vào két, doanh thu ghi nhận",,,
+4,CSH-04,Xử lý thanh toán bằng QR / online,Mỗi bill,"FR-CSH-03: Multi-method payment
+FR-CSH-04: Calculate change + track QR status (pending/success/failed) + cancel pending",Khách chọn thanh toán bằng QR,Bill đã mở,"1. Thu ngân mở bill, in bill tạm
+2. Phần mềm tạo mã QR cho khách quét
+3. Khách quét QR bằng app ngân hàng / ví điện tử
+4. Phần mềm track trạng thái QR (pending → success / failed)
+5. Khi thành công, đóng bill, in receipt","- QR pending lâu (>5 phút) → Thu ngân huỷ QR trong phần mềm, chuyển sang tiền mặt
+- QR fail → Phần mềm báo, chuyển phương thức khác
+- Khách quét nhưng ví hết tiền → QR fail
+- App ngân hàng khách bị treo → Chờ hoặc huỷ
+- Wifi nhà hàng mất → Khách dùng 4G hoặc chuyển tiền mặt
+- QR đã trừ tiền khách nhưng phần mềm chưa nhận xác nhận → Liên hệ ngân hàng đối soát","Tiền vào tài khoản, bill đóng",,,
+5,CSH-05,Xử lý thanh toán hỗn hợp (tiền mặt + QR),Theo nhu cầu khách,FR-CSH-03: Multiple payment transactions per bill (cash + QR mix),Khách muốn trả 1 phần tiền mặt + 1 phần QR,Bill đã mở,"1. Thu ngân mở bill, in bill tạm
+2. Hỏi khách trả thế nào (vd 200k cash + còn lại QR)
+3. Phần mềm cho ghi nhận nhiều giao dịch trên 1 bill
+4. Xử lý từng phần riêng (theo CSH-03 hoặc CSH-04)
+5. Phần mềm chỉ cho đóng bill khi tổng đã trả ≥ tổng bill","- Khách đổi ý giữa chừng → Phần mềm cho thay đổi phương thức cho phần chưa trả
+- Tổng các phần vượt total → Phần dư xử lý như tiền thừa cash
+- Bill huỷ giữa chừng → Hoàn các phần đã trả (cash hoàn ngay, QR cần liên hệ ngân hàng)","Bill đóng với nhiều giao dịch ghi nhận đầy đủ",,,
+6,CSH-06,Xuất hoá đơn đỏ (VAT),Theo yêu cầu khách,FR-CSH-07: Capture VAT invoice details + print/reprint receipt,Khách yêu cầu xuất hoá đơn đỏ,Đang xử lý thanh toán,"1. Hỏi khách có lấy hoá đơn đỏ không
+2. Nếu có, nhập vào phần mềm: tên công ty/cá nhân, MST, địa chỉ, email
+3. Phần mềm validate format (vd MST đúng định dạng)
+4. Ghi nhận thông tin vào bill
+5. Đóng bill, xuất hoá đơn đỏ (ngay hoặc lưu để xuất sau)","- Khách quên MST → Gợi ý tra cứu hoặc liên hệ kế toán công ty
+- MST format sai → Phần mềm cảnh báo, báo khách kiểm lại
+- Khách xin VAT đỏ sau khi đã đóng bill → Phải mở lại bill (CSH-08)
+- Công ty đặc biệt cần format VAT khác → Theo quy định kế toán","Thông tin VAT lưu kèm bill, có thể xuất hoá đơn đỏ chính thức",,,
+7,CSH-07,Áp dụng giảm giá / khuyến mãi cho bill,Theo nhu cầu,FR-CSH-06: Apply Discount Policies (auto-applied + manually selectable),Khách có voucher / chương trình khuyến mãi đang chạy,Bill đã có món,"1. Thu ngân mở bill review
+2. Phần mềm tự áp khuyến mãi đang active đúng điều kiện (auto-apply)
+3. Thu ngân chọn thêm khuyến mãi thủ công nếu khách có voucher
+4. Phần mềm tự update tổng tiền
+5. Confirm với khách","- Voucher hết hạn → Phần mềm từ chối, giải thích cho khách
+- Voucher không đủ điều kiện (vd chưa đến ngưỡng giảm) → Phần mềm chặn áp + báo lý do
+- 2 khuyến mãi đè nhau → Theo rule stacking (cộng dồn hoặc chọn cái lợi nhất)
+- Khách yêu cầu giảm thêm ngoài chương trình → Manager phê duyệt (CSH-08-like flow)","Bill áp đúng khuyến mãi, tổng tiền chính xác",,,
+8,CSH-08,Mở lại bill đã đóng để sửa,Hiếm khi xảy ra,"FR-CSH-08: Reopen Ticket with manager auth + audit trail
+FR-MGR-10: Manager authorize exceptions",Phát hiện sai sau khi đã đóng bill,"Bill đã đóng, chưa quá thời hạn cho phép mở lại","1. Thu ngân tìm bill cần sửa trong lịch sử
+2. Yêu cầu mở lại
+3. Phần mềm yêu cầu manager xác nhận (password / approval code)
+4. Manager duyệt
+5. Bill chuyển sang trạng thái mở lại, thu ngân sửa (thêm/bớt món, sửa khuyến mãi, thêm VAT info)
+6. Nếu tổng tiền đổi, xử lý phần chênh
+7. Đóng bill lại
+8. Phần mềm ghi audit đầy đủ ai/khi/sửa gì","- Manager không có mặt → Phải đợi
+- Bill quá cũ → Phần mềm chặn mở lại
+- VAT đỏ gốc đã xuất → Phải huỷ VAT gốc và xuất lại (luật thuế VN)
+- Khách đã rời → Liên hệ lại nếu cần thu/trả thêm
+- Đã mở lại trước đó → Phần mềm yêu cầu Owner duyệt nếu mở lần 2+","Bill được sửa, audit đầy đủ trách nhiệm",,,
+9,CSH-09,Xem và quản lý danh sách đặt bàn,Hàng ngày,FR-CSH-09: Manage reservation list (seat / cancel),Nhân viên cần xem lịch đặt bàn hôm nay,Có reservation trong hệ thống,"1. Thu ngân mở danh sách reservation
+2. Phần mềm cho filter theo ngày, trạng thái
+3. Xem từng reservation: tên khách, giờ đến, số khách, bàn đã đặt
+4. Sắp xếp ưu tiên reservation sắp đến
+5. Sẵn sàng đón khi khách tới","- Khách đặt nhưng không thấy → Tra theo SĐT (có thể nhập sai tên)
+- Nhiều reservation cùng giờ → Sắp xếp, ưu tiên khách đến trước","Overview rõ reservation, sẵn sàng đón khách",,,
+10,CSH-10,Seat khách có đặt bàn đến,Mỗi khách đặt bàn,"FR-CSH-09: Manage reservation list (seat / cancel)
+FR-CSH-10: Warn before seating walk-in with upcoming reservation",Khách có reservation đến nhà hàng,Có reservation đang chờ,"1. Thu ngân tìm reservation theo tên / SĐT
+2. Xác nhận đúng khách
+3. Phần mềm mở bill cho bàn đã đặt (link với reservation)
+4. Reservation chuyển sang trạng thái đã seat
+5. Bàn marked occupied
+6. Khách bắt đầu order","- Khách đến sớm (trước giờ giữ bàn) → Vẫn seat, có thể đợi nếu bàn chưa sẵn
+- Khách đến trễ quá grace period → Reservation hết hiệu lực, xử lý như walk-in
+- Bàn đã đặt đang có khách walk-in vào → Phần mềm cảnh báo, đề xuất bàn khác hoặc đợi
+- Khách đến đông hơn số đăng ký → Cho phép override, có thể đổi bàn lớn hơn
+- Khách huỷ tại cửa → Mark CANCELLED, bàn được free","Khách vào bàn, bắt đầu lượt phục vụ",,,
+11,CSH-11,Huỷ đặt bàn,Theo nhu cầu,FR-CSH-09: Manage reservation list (seat / cancel),Khách gọi huỷ HOẶC nhà hàng quyết huỷ,Reservation đang chờ (chưa seat),"1. Thu ngân tìm reservation
+2. Chọn lý do huỷ (từ danh sách lý do đã setup)
+3. Confirm huỷ
+4. Phần mềm cập nhật trạng thái","- Khách huỷ phút cuối → Vẫn xử lý được, ghi lý do
+- Khách báo huỷ qua messenger → Nhân viên xác nhận lại qua call rồi huỷ
+- Cuối ngày khách không đến → Hệ thống tự đánh dấu no-show (cron)","Reservation đóng, bàn free, audit đầy đủ",,,
+12,CSH-12,Gộp 2 bill thành 1,Theo nhu cầu,FR-OS-06: Table operations (transfer / merge / split),2 nhóm khách muốn gộp bill (vd nhập tiệc),Cả 2 bill đang mở,"1. Thu ngân mở bill chính (cái giữ lại)
+2. Phần mềm cho chọn merge với bill kia
+3. Tất cả món của bill kia chuyển sang bill chính
+4. Bill kia đóng (đánh dấu đã merge)
+5. Bàn của bill kia trống","- 1 trong 2 bill đã thanh toán 1 phần → Phải xử lý phần đã thanh toán trước
+- 2 bàn ở khu vực có service charge khác → Áp service charge của bàn chính
+- Cần undo merge → Phần mềm không có undo, manager xử case-by-case
+- Khách muốn split lại sau merge → Dùng CSH-13","1 bill duy nhất giữ tất cả món, audit ghi nhận merge",,,
+13,CSH-13,Tách bill thành nhiều bill,Theo nhu cầu,FR-OS-06: Table operations (transfer / merge / split),Nhóm khách muốn trả riêng (tách bill),"Bill đang mở, chưa thanh toán","1. Thu ngân mở bill cần tách
+2. Phần mềm cho tạo các bill con
+3. Gán mỗi món vào 1 bill con
+4. Phần mềm validate: tổng các bill con = bill gốc
+5. Mỗi bill con thanh toán độc lập
+6. Khi tất cả thanh toán xong → bill gốc đóng","- Bill gốc có discount cấp bill → Phần mềm phân bổ tỉ lệ cho các bill con
+- Sai lệch tròn số → Phần mềm tự cân bằng vào bill con lớn nhất
+- Thay đổi cách chia giữa chừng → Cho phép điều chỉnh trước thanh toán
+- Bill gốc đã thanh toán 1 phần → Phần đã trả gán vào 1 bill con designated (cashier chọn)","Khách trả riêng được, doanh thu tổng đúng",,,
+14,CSH-14,Lấy order tại quầy (order-at-counter),Theo nhu cầu khách,FR-CSH-11: Take orders at counter (reuse Order Staff capabilities),Khách muốn order trực tiếp tại quầy thay vì tại bàn,Thu ngân có quyền lấy order,"1. Thu ngân mở bill mới (hoặc bill đang có)
+2. Phần mềm cho duyệt menu giống Order Staff làm
+3. Ghi nhận món, modifier, ghi chú
+4. Gửi order cho bếp
+5. Tiếp tục order thêm hoặc thanh toán","- Quầy đông, khách đợi → Đề nghị khách ngồi bàn, phục vụ ra lấy
+- Khách order phức tạp (combo, modifier) → Theo cách giống Order Staff","Order gửi bếp, bill mở",,,

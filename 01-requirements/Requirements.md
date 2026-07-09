@@ -1,0 +1,254 @@
+# RPOM — Functional & Non-Functional Requirements
+
+**Project:** Restaurant POS and Operations Management Platform (RPOM)
+**Document type:** Requirements specification
+**Version:** v2 — 2026-07-04 [verified 2026-07-04]
+
+> **Verified 2026-07-04** against Application handlers + API endpoints. Gaps documented inline. Source code is the truth.
+
+---
+
+## How to read this document
+
+- **Functional Requirements (FR)** — what the system **must do**, expressed as testable "The system shall…" statements, grouped per actor. Each maps back to a Major Feature capability code.
+- **Non-Functional Requirements (NFR)** — how well the system must perform. NFRs are **cross-cutting** (they apply system-wide, not to one actor), so they are organized by quality category. A "Primary actors affected" column links each NFR back to who feels it.
+
+> Convention: `FR-<ACTOR>-<n>` for functional, `NFR-<CATEGORY>-<n>` for non-functional.
+>
+> `[DEFERRED]` — domain entities defined but no API endpoints or UI (not built in v1). `[REMOVED]` — earlier spec versions but cut from scope. `[PARTIAL]` — partially implemented; the gap is noted inline. `[NOTE]` — supporting observation about implementation status. `[GAP]` — requirement not met in v2; struck through (applies only to NFRs).
+
+---
+
+# PART A — FUNCTIONAL REQUIREMENTS
+
+## A.1. Owner *(maps to OWN-1..6)*
+
+| ID | The system shall… | Maps to |
+|---|---|---|
+| FR-OWN-01 | let the Owner create, edit, and enable/disable **Counters, Areas, and Tables**. Table layout data is display-only on the POS Floor Plan — no drag-drop visual editor in v1. | OWN-1 |
+| FR-OWN-02 | let the Owner set a **service charge percentage per area**, along with its before/after-tax calculation rule. **[PARTIAL — `ServiceChargePercent` and `ServiceChargeVatPercent` fields exist on the Area entity and are snapshotted to tickets on open, but are NOT exposed through CreateArea or UpdateArea API handlers (seeder-only as of v2).]** | OWN-1 |
+| FR-OWN-03 | let the Owner organize **menu categories** into a parent–child hierarchy. Two seeded roots: `Hang ban` (sellable items) and `Nguyen vat lieu` (raw materials). | OWN-2 |
+| FR-OWN-04 | let the Owner define **menu items**. Item type (SINGLE or SET_MENU) is **derived**: an Item is a SET_MENU iff a `SetMenu` 1:1 row exists. Items carry name, image, base UoM, VAT%, stockable flag, recipe flag, and optional kitchen station assignment. | OWN-2 |
+| FR-OWN-05 | let the Owner build **reusable Choice Categories** with modifier options and min/max selection rules, then attach them to SET_MENU items. | OWN-2 |
+| FR-OWN-06 | let the Owner assign each item **one main category and any number of sub-categories** via the `ItemCategory` junction. | OWN-2 |
+| FR-OWN-07 | let the Owner create **Price Tables** owning one or more **Price Variants** (price columns). Each variant has its own time window, day-of-week bitmask, optional Area scope, and independent `PriceEntry` rows (Item x Price). | OWN-3 |
+| FR-OWN-08 | let the Owner **activate or deactivate a Price Table** without erasing historical prices. | OWN-3 |
+| FR-OWN-09 | let the Owner define **discount policies** — bill-level threshold (`TICKET_THRESHOLD`) or quantity-based (`QUANTITY_ITEM`) — with auto-apply flag, active flag, and day-of-week rules. No ad-hoc cashier discounts. | OWN-4 |
+| FR-OWN-10 | let the Owner define **roles** (labels only — permissions are assigned directly to accounts) and view the **permission catalog** (seeded by developers). **[PARTIAL — only `ListRoles` endpoint exists in v2. `CreateRole`, `UpdateRole`, and `DeleteRole` are not implemented.]** | OWN-5 |
+| FR-OWN-11 | let the Owner manage **staff accounts** — create, edit, assign a role, reset password, lock/unlock, and **override permissions** at both group and individual permission layers. **[NOTE — permission groups are UI-only categorization in v2; permission overrides are a single flat list per account. Group-level assignment is not implemented.]** | OWN-5 |
+| FR-OWN-12 | let the Owner configure **payment methods** (CASH / QR), **shifts** (begin/end time), **kitchen stations** (item routing targets), **cancellation reasons** (predefined codes), and system **config values** (key-value store). **[PARTIAL — `PaymentMethod` entity exists (seeded CASH/QR) but no CRUD handler or endpoint for Owner management in v2. Shift, kitchen station, cancellation reason, and config value management are fully implemented.]** | OWN-6 |
+| FR-OWN-13 | let the Owner manage **raw-material items** (Nguyen vat lieu) — create / edit / soft-delete, define the **base unit**, configure **per-item UoM conversion** (alternative units with factor back to base), and set **low-stock threshold**. | OWN-7 |
+| FR-OWN-14 | let the Owner define a **recipe (BOM)** for any sellable item flagged `HasRecipe = true`, listing ingredients with quantity and unit. The unit must be in the ingredient's UoM conversion table. | OWN-8 |
+| FR-OWN-15 | let the Owner perform **manual stock adjustments** — `STOCK_IN` (nhập kho mới), `ADJUST_IN` (điều chỉnh tăng), `ADJUST_OUT` (hao hụt / hư hỏng) — entering quantity in any of the item's configured units. Reason is mandatory for ADJUST_*. **[NOTE — domain comment says reason is required for ADJUST_IN/ADJUST_OUT but `CreateStockMovement` FluentValidation does not enforce `.NotEmpty().When(movementType == ADJUST_IN/ADJUST_OUT)` as of v2.]** | OWN-9 |
+| FR-OWN-16 | let the Owner manage **cancellation reasons** — create, edit, enable/disable predefined codes (CUS_CHANGE_MIND, OUT_OF_STOCK, WRONG_DISH, FOREIGN_OBJECT, QUALITY, OTHER, ALLERGY). | OWN-6 |
+| FR-OWN-17 | let the Owner register and manage **POS terminals** and **customer displays** bound to a Counter. | OWN-6 |
+
+## A.2. Order Staff *(maps to OS-1..5)*
+
+> **Reservation is a shared capability** of Order Staff and Cashier (Major Features OS-5 + CSH-7). To avoid duplication, the full reservation requirements are stated once under A.3 — **FR-CSH-09 (manage list / seat / cancel)** and **FR-CSH-10 (walk-in warning)** apply to Order Staff as well. Order Staff additionally own the "create from phone call" entry point below.
+
+| ID | The system shall… | Maps to |
+|---|---|---|
+| FR-OS-01 | show Order Staff a **floor plan scoped to their selected counter**, with live table status (AVAILABLE, OCCUPIED, LOCKED, derived RESERVED), an area filter, and who is currently operating on each table. **[PARTIAL — only `AVAILABLE` and `OCCUPIED` are stored/returned as `Status` in v2. Lock info is returned in separate fields (`LockedByStaffId`, `LockedSince`) and `UpcomingReservation` is returned as `ReservationBrief`, but the `Status` enum is never set to `LOCKED` or `RESERVED`.]** | OS-1 |
+| FR-OS-02 | let Order Staff **acquire a table lock** (60s TTL, heartbeat) then **open a ticket** on the table, recording the guest count. | OS-1 |
+| FR-OS-03 | let Order Staff **add items to the draft order** — by browsing or searching the menu — with quantity, modifiers, notes, and SET_MENU component configuration (skip main components, select from choice categories with default-tick logic). **[PARTIAL — `GetMenu` returns the full category tree (browsing by category works) but no `api/cashier/menu/search?q=` endpoint exists in v2. Default-tick logic for SET_MENU choice categories is not implemented server-side; the client must submit all selections explicitly.]** | OS-2 |
+| FR-OS-04 | let Order Staff **edit or remove items** while the order is still a draft (DRAFT state). | OS-2 |
+| FR-OS-05 | let Order Staff **send the order to the kitchen** — transition DRAFT -> SENT. Supports **partial send** (selected `CartItemIds` only; kept items move to a new DRAFT order). | OS-2 |
+| FR-OS-06 | let Order Staff **transfer table, merge bills** (source -> destination, source gets CANCELLED), **split bill** (move selected OrderItems to another OPEN ticket, keeping kitchen status and pricing), and **cancel a ticket** (OPEN -> CANCELLED). | OS-3 |
+| FR-OS-07 | **alert Order Staff in real time** via polling-notification when an item becomes unavailable (out-of-stock toggle by kitchen), and let them cancel the affected items with a reason. **[PARTIAL — out-of-stock alert via `StaffNotification` polling and `CancelOrderItem` endpoint exist, but `CancelOrderItem.Command` does NOT accept a `CancellationReasonId` parameter in v2 (whole-ticket `CancelTicket` does accept one).]** | OS-4 |
+| FR-OS-08 | let Order Staff **create a reservation from a phone call** — pick target time, view floor plan projected to that time, select one or more tables, enter name/phone/guest count/note. Booking must be >= `min_advance_minutes` ahead. | OS-5 |
+| ~~FR-OS-09~~ | *(Customer Self-Order QR — **DEFERRED**. No QR self-order endpoints or Guest app in v1.)* | — |
+
+## A.3. Cashier *(maps to CSH-1..8)*
+
+| ID | The system shall… | Maps to |
+|---|---|---|
+| FR-CSH-01 | let the Cashier **open and close a cash drawer session** at a specific Counter, with opening/closing cash count by denomination (500k, 200k, 100k, 50k, 20k, 10k, 5k, 2k, 1k), and report the variance. Only 1 OPEN session per Counter. | CSH-1 |
+| FR-CSH-02 | let the Cashier **review a bill** — its subtotal, VAT, service charge, discount, and total — across all active tickets in the shift. | CSH-2 |
+| FR-CSH-03 | let the Cashier **record multiple payment transactions on one ticket**, mixing cash and QR. | CSH-3 |
+| FR-CSH-04 | **calculate change** for cash and **track QR transaction status** (pending / success / failed), allowing pending QR to be cancelled. | CSH-3 |
+| FR-CSH-05 | **block ticket closure** until the amount paid covers the ticket total. | CSH-3 |
+| FR-CSH-06 | **apply discount policies** to a ticket, both automatically (auto-apply on SendOrder) and by manual cashier selection. Only one policy at a time; remove first to switch. | CSH-4 |
+| FR-CSH-07 | **capture VAT invoice details** (name, tax code, address, email) stored in the `EInvoice` table, and print or reprint the receipt. E-invoice provider integration is out of scope. **[NOTE — `EInvoice` entity exists with all fields and permission `EInvoiceIssue` is seeded, but no dedicated capture handler or endpoint exists in v2.]** | CSH-5 |
+| ~~FR-CSH-08~~ | *(removed — no reopen flow; post-close corrections use damaged-dish refund or open a NEW Ticket; payment records support soft-delete via Status='DELETED'.)* | — |
+| FR-CSH-09 | manage the **reservation list** — seat an arriving guest by opening one ticket per selected table (`Ticket.ReservationId` references the reservation), and cancel reservations with reason. *(Shared with Order Staff.)* | CSH-7, OS-5 |
+| FR-CSH-10 | **warn before seating a walk-in** on a table that has an upcoming reservation (hold window: `[target - pre_buffer, target + grace]`). Hold is non-blocking — warning only. *(Shared with Order Staff.)* | CSH-7, OS-5 |
+| FR-CSH-11 | let the Cashier **take orders at the counter** using the same ordering capabilities as Order Staff (FR-OS-01..07). | CSH-8 |
+| ~~FR-CSH-12~~ | *(Customer Self-Order QR generation — **DEFERRED**. No Guest QR token generation endpoints in v1.)* | — |
+| FR-CSH-13 | let the Cashier **add a refund line** (damaged-dish refund) by creating a negative-quantity OrderItem referencing the original. | CSH-8 |
+
+## A.4. Kitchen Staff *(maps to KS-1..5)*
+
+| ID | The system shall… | Maps to |
+|---|---|---|
+| FR-KS-01 | display **incoming orders in real time** (via version polling) on the KDS, grouped by table and time, with each item's notes and ingredients. | KS-1 |
+| FR-KS-02 | **notify Kitchen Staff** the moment a new order arrives (poll-based refresh). | KS-1 |
+| FR-KS-03 | let Kitchen Staff **advance an item's cooking status** through PENDING -> PROCESSING (deducts stock via BOM) -> READY -> DONE. Supports per-component status tracking for SET_MENU items. | KS-2 |
+| FR-KS-04 | let Kitchen Staff **lock an item per area** (out-of-stock toggle), which raises a `StaffNotification` polled by FOH and Cashier. | KS-3 |
+| FR-KS-05 | derive **late orders** at read time (PROCESSING where elapsed time > expected duration) and highlight them. **[PARTIAL — config key `kitchen.late_threshold_minutes` exists (seeded default: 15 min) and `OrderItemStatus` comment says LATE is derived at read-time, but `GetKitchenOrders` handler does NOT read this config or compute late status as of v2.]** | KS-4 |
+| FR-KS-06 | show **cancelled items clearly** and keep a completed-order history for the shift. Support **pin/unpin** orders for prioritization. | KS-5 |
+| FR-KS-07 | let Kitchen Staff **process ingredient returns** (RETURN_IN stock movement) for returned items. | KS-5 |
+
+## A.5. Manager *(maps to MGR-1..8, incl. Staff self-service)*
+
+| ID | The system shall… | Maps to |
+|---|---|---|
+| ~~FR-MGR-01~~ | *(Live operational dashboard — **DEFERRED**. No dashboard endpoint or UI in v1.)* | — |
+| FR-MGR-02 | provide **operational reports** — overall revenue, detailed revenue (drill-down to bills), item sales detail, revenue by category, top sellers by qty/revenue, shift report — filterable by date, area, counter. | MGR-2 |
+| ~~FR-MGR-03~~ | *(AI Operations Assistant — **DEFERRED**. Domain entities exist but no API endpoints or chat UI in v1.)* | — |
+| ~~FR-MGR-14~~ | *(AI proactive notifications — **DEFERRED**. No cron jobs or notification endpoints in v1.)* | — |
+| FR-MGR-04 | let the Manager **export a report** to Excel or PDF with its filters preserved. | MGR-4 |
+| ~~FR-MGR-05~~ | *(Staff Scheduling — **DEFERRED**. No scheduling entities, endpoints, or UI in v1.)* | — |
+| ~~FR-MGR-06~~ | *(Schedule auto-draft — **DEFERRED**.)* | — |
+| ~~FR-MGR-07~~ | *(Schedule edit and publish — **DEFERRED**.)* | — |
+| ~~FR-MGR-08~~ | *(Discard draft schedule — **DEFERRED**.)* | — |
+| ~~FR-MGR-09~~ | *(Shift swap approval — **DEFERRED**.)* | — |
+| ~~FR-MGR-10~~ | *(Manager authorization for exceptions — **DEFERRED**.)* | — |
+| ~~FR-MGR-11~~ | *(Staff self-service schedule viewing/preferences/swaps — **DEFERRED**.)* | — |
+| FR-MGR-12 | provide an **Ingredient Consumption report** — total quantity consumed per material item over a date range, filterable by item / category. | MGR-9 |
+| FR-MGR-13 | provide a **Stock Level Alert dashboard** — current `ItemStock.current_qty` per stockable item, highlighting items at or below `low_stock_threshold` and items in negative stock. | MGR-9 |
+| FR-MGR-15 | let the Manager view the **shift report** — opening/expected/actual cash, variance, and transaction summary per shift session. | MGR-2 |
+
+## A.6. System *(automated actor — runs without a human trigger)*
+
+| ID | The system shall… | Source |
+|---|---|---|
+| ~~FR-SYS-01~~ | *(Auto-draft schedule algorithm — **DEFERRED**.)* | — |
+| ~~FR-SYS-02~~ | *(12 draft rules — **DEFERRED**.)* | — |
+| ~~FR-SYS-04~~ | *(Schedule change notifications — **DEFERRED**.)* | — |
+| FR-SYS-05 | **record an audit entry** for every state-changing operation — user, timestamp, action, summary. Immutable append-only log. | Cross-cutting audit |
+| ~~FR-SYS-06~~ | *(Customer QR token revocation — **DEFERRED**. No customer self-order in v1.)* | — |
+| ~~FR-SYS-07~~ | *(Real-time cart events — **DEFERRED**. Cart is synced via polling, not WebSocket.)* | — |
+
+## A.7. Guest *(Customer Self-Order — Anonymous, Token-Scoped)*
+
+> All Guest (customer self-order) features are **DEFERRED**. No Guest QR token, no guest self-order endpoints, no guest FE app in v1. Guests interact with the system through staff (Order Staff / Cashier). QR payment is generated and displayed by the Cashier for in-person scanning; there is no self-service ordering flow.
+
+| ID | The system shall… | Status |
+|---|---|---|
+| ~~FR-GST-01~~ | View menu for the Area | DEFERRED |
+| ~~FR-GST-02~~ | Add/edit/remove CartItem in shared draft Order | DEFERRED |
+| ~~FR-GST-03~~ | Edit or remove items in shared draft Order | DEFERRED |
+| ~~FR-GST-04~~ | Send draft Order to kitchen | DEFERRED |
+| ~~FR-GST-05~~ | View current bill total | DEFERRED |
+
+---
+
+# PART B — NON-FUNCTIONAL REQUIREMENTS
+
+> NFRs apply **system-wide**. The "Primary actors affected" column shows who experiences each one most directly.
+
+## B.1. Performance
+
+| ID | Requirement | Target | Primary actors affected |
+|---|---|---|---|
+| NFR-PERF-01 | KDS shall reflect a new order shortly after the order is sent. | < 2 seconds polling latency (poll interval 2s) | Kitchen Staff, Order Staff |
+| NFR-PERF-02 | Out-of-stock and order-status alerts shall propagate in near real-time. | < 2 seconds polling latency | Order Staff, Cashier, Kitchen Staff |
+| NFR-PERF-03 | Reports shall load within an acceptable time for a typical query window. | ≤ 3 seconds for 30-day range | Manager |
+| NFR-PERF-04 | The floor plan shall render responsively. | ≤ 2 seconds with 100+ tables | Order Staff, Cashier |
+| NFR-PERF-05 | Schedule auto-draft — *(DEFERRED — no scheduling in v1)* | — | — |
+| NFR-PERF-06 | Cart change events shall propagate to all subscribed clients via **polling-based version sync** (not WebSocket). FE polls lightweight `DomainVersion` per scope; full payload fetched only when version changes. | < 2 seconds polling latency | Guest, Order Staff, Cashier |
+
+## B.2. Security
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-SEC-01 | The system shall enforce **role-based access control** — every UI action is gated by an explicit permission. Two pipelines: page access (module-level) + action permission (button-level). | All |
+| NFR-SEC-02 | The system shall support **JWT token-based authentication** with BCrypt password hashing. Counter/kitchen-station context is selected post-login. | All operational users |
+| NFR-SEC-03 | The system shall support **password reset and account lock/unlock**. | Owner |
+| ~~NFR-SEC-06~~ | *(Customer QR token — **DEFERRED**.)* | — |
+| ~~NFR-SEC-04~~ | *(**GAP — no backend re-auth handler for elevated operations exists in v2.** Sensitive operations (discount override, payment soft-delete) use standard permission checks only. The FE has manager re-auth UX fields (`CancelTicketModal`) but no backend endpoint validates re-login credentials.)* | Cashier, Manager |
+| NFR-SEC-05 | All client-server communication shall be transmitted over **HTTPS**. **[NOTE — `Program.cs` does not call `app.UseHttpsRedirection()` or configure HSTS in v2. May be handled at the reverse-proxy / infrastructure level, but application-side enforcement is absent.]** | All |
+
+## B.3. Auditability
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-AUD-01 | The system shall **log every state-changing operation** with user, timestamp, action, and summary in the append-only `AuditLog` table. | All |
+| NFR-AUD-02 | Audit logs shall be **viewable in-context** on the relevant entity screen via `GET /api/cashier/tickets/{id}/audit`. | Manager, Owner |
+| NFR-AUD-03 | Master-data deletions shall be **soft-deletes** (`IsActive = false`) that preserve historical references. | Owner |
+
+## B.4. Reliability & Data Integrity
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-REL-01 | Monetary calculations (bill total, VAT, service charge, discount) shall be **correct on all defined test scenarios**. | Cashier, Manager |
+| NFR-REL-02 | The system shall remain **consistent under concurrent multi-staff operation** using table-operation locks (60s TTL, pessimistic) and optimistic concurrency (`Version` int + `IsConcurrencyToken`). | All operational users |
+| NFR-REL-03 | Transactions shall be **atomic** — every `IBaseCommand` is auto-wrapped in a DB transaction via MediatR pipeline. | All |
+
+## B.5. Usability
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-USE-01 | The UI shall be **Vietnamese-localized** (language, currency, date format). | All |
+| NFR-USE-02 | Operational screens (POS, KDS, Cashier) shall be usable by **low-tech staff with minimal training**. | Order Staff, Cashier, Kitchen Staff |
+| NFR-USE-03 | *(AI Analytics — **DEFERRED**.)* | — |
+
+## B.6. Compliance
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-CMP-01 | The system shall capture **VAT invoice data in the Vietnamese format** (hoa don do) — stored in the `EInvoice` table. Provider integration is out of scope. | Cashier |
+| ~~NFR-CMP-02~~ | *(Staff scheduling labor-law caps — **DEFERRED**.)* | — |
+
+## B.7. Scalability
+
+| ID | Requirement | Target | Primary actors affected |
+|---|---|---|---|
+| NFR-SCL-01 | The system shall support a **single mid-sized restaurant's load**. **[NOTE — no distributed cache, message queue, or clustering in v2. In-memory Quartz job store. Acknowledged as technical debt.]** | ~50 staff accounts, ~100 tables, ~1000 bills/day | All |
+| NFR-SCL-02 | The data model shall accommodate **growth in menu, staff, and historical data** without redesign. **[NOTE — entity design supports growth, but no explicit scalability mechanisms (distributed cache, message queue) are implemented in v2. Acknowledged as technical debt.]** | — | Owner, Manager |
+
+## B.8. AI Quality *(Specific to the differentiator)*
+
+| ID | Requirement | Status |
+|---|---|---|
+| ~~NFR-AI-01~~ | AI Operations Assistant answer quality | DEFERRED |
+| ~~NFR-AI-02~~ | AI shall never invent numbers | DEFERRED |
+| ~~NFR-AI-03~~ | AI shall be tool-bound | DEFERRED |
+| ~~NFR-AI-04~~ | AI end-to-end latency | DEFERRED |
+| ~~NFR-AI-05~~ | LLM API spend budget | DEFERRED |
+
+## B.9. Integration
+
+| ID | Requirement | Primary actors affected |
+|---|---|---|
+| NFR-INT-01 | The system shall integrate with **SePay** (QR payment gateway) via webhook callback for QR payment processing. | Cashier |
+| ~~NFR-INT-02~~ | *(LLM/AI service integration — **DEFERRED**.)* | — |
+| ~~NFR-INT-04~~ | *(Vector database (pgvector) — **DEFERRED**. Domain entities exist but no RAG cron or indexing implementation.)* | — |
+| NFR-INT-03 | RPOM is **web-based** and requires a stable internet connection. Printer communication uses TCP/IP (ESC/POS) from server to local network printers. | All |
+
+---
+
+# PART C — Summary counts
+
+| Category | Count |
+|---|---|
+| FR — Owner | 17 |
+| FR — Order Staff | 8 |
+| FR — Cashier | 11 |
+| FR — Kitchen Staff | 7 |
+| FR — Manager (+ Staff self-service) | 5 |
+| FR — System (automated) | 1 |
+| FR — Guest (Customer Self-Order) | *(all DEFERRED)* |
+| **Total Functional Requirements** | **49 active FRs** (+ ~26 FRs marked DEFERRED/REMOVED) |
+| NFR — Performance | 5 |
+| NFR — Security | 3 (plus 1 GAP) |
+| NFR — Auditability | 3 |
+| NFR — Reliability | 3 |
+| NFR — Usability | 2 |
+| NFR — Compliance | 1 |
+| NFR — Scalability | 2 |
+| NFR — AI Quality | *(all DEFERRED)* |
+| NFR — Integration | 2 |
+| **Total Non-Functional Requirements** | **21 active NFRs** (+ ~8 NFRs marked DEFERRED/REMOVED, plus 1 GAP) |
+
+---
+
+## Traceability
+
+```
+Major Feature (Report 1 §6.1)  →  Functional Requirement (this doc Part A)  →  Use Case / Handler
+                                    Non-Functional Requirement (this doc Part B)  →  test scenarios
+```
+
+Each FR cites the Major Feature code it derives from. Each NFR cites the affected actors. Detailed workflows for each FR live in the KF1/KF2/KF3 use-case documents. The source-of-truth for feature existence is the handler code in `Rpom.Application/` and endpoints in `Rpom.Api/Endpoints/`.

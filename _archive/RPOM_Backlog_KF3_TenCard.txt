@@ -1,0 +1,104 @@
+[BE/FE] KF3 US-OWN-01 — Cấu hình Restaurant Profile
+[BE/FE] KF3 US-OWN-02 — CRUD Counters (Quầy)
+[BE/FE] KF3 US-OWN-03 — Enable/disable Counter
+[BE/FE] KF3 US-OWN-04 — CRUD Areas (attach vào Counter)
+[BE/FE] KF3 US-OWN-05 — Config Service Charge % theo Area
+[BE/FE] KF3 US-OWN-06 — Config menu_path cho Area
+[BE/FE] KF3 US-OWN-07 — CRUD Tables (Bàn)
+[BE/FE] KF3 US-OWN-08 — Set toạ độ (X,Y) + shape cho bàn
+[BE/FE] KF3 US-OWN-09 — Edit Floor Plan drag-drop editor
+[BE/FE] KF3 US-OWN-11 — CRUD Categories (cây phân cấp)
+[BE/FE] KF3 US-OWN-12 — CRUD Units of Measurement
+[BE/FE] KF3 US-OWN-13 — CRUD Menu Items type SINGLE
+[BE/FE] KF3 US-OWN-13b — Assign 1 main + nhiều sub categories cho item
+[BE/FE] KF3 US-OWN-14 — Toggle item sang SET_MENU (unlock config)
+[BE/FE] KF3 US-OWN-15 — SET_MENU thêm Main Components (qty + is_fixed)
+[BE/FE] KF3 US-OWN-16 — SET_MENU attach Choice Categories
+[BE/FE] KF3 US-OWN-17 — CRUD Choice Categories (min/max choice)
+[BE/FE] KF3 US-OWN-18 — CRUD Modifiers inline (per-modifier min/max, extra_price)
+[BE/FE] KF3 US-OWN-19a — Toggle is_hidden_from_menu (ẩn khỏi POS)
+[BE/FE] KF3 US-OWN-19b — Toggle is_active (retire item toàn hệ thống)
+[BE/FE] KF3 US-OWN-21 — CRUD Price Tables
+[BE/FE] KF3 US-OWN-22 — Assign giá item/combo trong Price Table
+[BE/FE] KF3 US-OWN-23 — Apply pricing rules (time slot, area)
+[BE/FE] KF3 US-OWN-24 — Activate/deactivate Price Tables
+[BE/FE] KF3 US-OWN-25 — Set default VAT
+[BE/FE] KF3 US-OWN-26 — Config Service Charge % theo Area (màn gộp)
+[BE/FE] KF3 US-OWN-27 — Config calculation rule (SC trước/sau VAT)
+[BE/FE] KF3 US-OWN-28 — Enable/disable payment method (Cash/Card/QR)
+[BE/FE] KF3 US-OWN-29 — Config provider details cho payment method
+[BE/FE] KF3 US-OWN-30 — CRUD Shifts (master data time windows)
+[BE/FE] KF3 US-OWN-31 — CRUD Printers (name, type, IP, port)
+[BE/FE] KF3 US-OWN-32 — Assign Printer cho Kitchen Station / Cashier
+[BE/FE] KF3 US-OWN-33 — Xem Permission Catalog (read-only)
+[BE/FE] KF3 US-OWN-34 — CRUD Roles (User Groups)
+[BE/FE] KF3 US-OWN-35 — Edit Role (tick group + untick permission)
+[BE/FE] KF3 US-OWN-36 — CRUD Staff Accounts
+[BE/FE] KF3 US-OWN-37 — Assign 1 Role cho mỗi Account
+[BE/FE] KF3 US-OWN-38 — Override permissions per account (2 layer)
+[BE/FE] KF3 US-OWN-39 — Assign Counters cho Account
+[BE/FE] KF3 US-OWN-40 — Reset password account
+[BE/FE] KF3 US-OWN-41 — Lock/unlock account
+[BE/FE] KF3 US-OWN-42 — CRUD Positions (HR label)
+[BE/FE] KF3 US-OWN-43 — CRUD Discount Policy Bill-level
+[BE/FE] KF3 US-OWN-44 — CRUD Discount Policy Quantity-based
+[BE/FE] KF3 US-OWN-45 — Config policy (active/auto-apply/day-of-week/approval)
+[BE/FE] KF3 US-OWN-46 — Duplicate Discount Policy
+[BE/FE] KF3 US-OWN-51 — CRUD nguyên vật liệu (base unit + low_stock_threshold)
+[BE/FE] KF3 US-OWN-52 — Khai báo đơn vị quy đổi cho ingredient
+[BE/FE] KF3 US-OWN-53 — Đánh dấu món has_recipe + định nghĩa BOM
+[BE/FE] KF3 US-OWN-54 — Đánh dấu món sold-as-is (has_recipe=false)
+[BE/FE] KF3 US-OWN-55 — Nhập kho thủ công STOCK_IN (auto convert base)
+[BE/FE] KF3 US-OWN-56 — Điều chỉnh tồn tăng ADJUST_IN (kèm lý do)
+[BE/FE] KF3 US-OWN-57 — Điều chỉnh tồn giảm ADJUST_OUT (kèm lý do)
+[BE/FE] KF3 US-OWN-58 — Xem lịch sử StockMovement của ingredient
+[BE/FE] KF3 US-MGR-RPT-01 — Overall Revenue Report (summary + line chart)
+[BE/FE] KF3 US-MGR-RPT-02 — Detailed Revenue Report (list bills)
+[BE/FE] KF3 US-MGR-RPT-03 — Item Detail Report (qty + revenue/item)
+[BE/FE] KF3 US-MGR-RPT-04 — Revenue by Category Report (bar/pie)
+[BE/FE] KF3 US-MGR-RPT-05 — Top Selling Items Report
+[BE/FE] KF3 US-MGR-RPT-06 — Apply filters chung cho mọi report
+[BE/FE] KF3 US-MGR-RPT-07 — Drill down report → Bill Detail
+[BE/FE] KF3 US-MGR-RPT-09 — Report per Counter
+[BE/FE] KF3 US-MGR-RPT-10 — Export Report ra Excel
+[BE/FE] KF3 US-MGR-RPT-11 — Export Report ra PDF (logo)
+[BE/FE] KF3 US-MGR-RPT-12 — Bookmark report config
+[BE/FE] KF3 US-MGR-RPT-13 — Mở AI Assistant chat sidebar
+[BE/FE] KF3 US-MGR-RPT-14 — Hỏi AI natural language tiếng Việt (tool + cite)
+[BE/FE] KF3 US-MGR-RPT-15 — Follow-up multi-turn AI
+[BE/FE] KF3 US-MGR-RPT-16 — AI từ chối câu ngoài scope / không data
+[BE/FE] KF3 US-MGR-RPT-17 — Xem chat history AI
+[BE/FE] KF3 US-MGR-RPT-18 — Báo cáo tiêu thụ nguyên liệu (Ingredient Consumption)
+[BE/FE] KF3 US-MGR-RPT-19 — Dashboard cảnh báo tồn kho (Stock Level Alert)
+[BE/FE] KF3 US-MGR-RPT-20 — Hỏi AI giải thích domain (RAG over Glossary/BR)
+[BE/FE] KF3 US-MGR-RPT-21 — Proactive low-stock alert (cron 30 phút)
+[BE/FE] KF3 US-MGR-RPT-22 — End-of-day summary (cron 18:00)
+[BE/FE] KF3 US-MGR-RPT-23 — AI tôn trọng RBAC ở tool layer
+[BE/FE] KF3 US-MGR-MDT-01 — Manager edit master data (per Owner grant)
+[BE/FE] KF3 US-VAD-01 — Provision restaurant tenant mới
+[BE/FE] KF3 US-VAD-02 — Tạo Owner account đầu tiên + handover
+[BE/FE] KF3 US-VAD-03 — Support read-only access (kèm audit)
+[BE/FE] KF3 US-VAD-04 — Manage platform-level config (seed/permission mới)
+[BE/FE] KF3 US-VAD-05 — Config hardware-level integration
+[BE/FE] KF3 US-VAD-06 — Manage subscription/billing tenant (out of scope)
+[BE] KF3 US-SYS-K3-01 — Validate dependencies trước khi delete
+[BE] KF3 US-SYS-K3-02 — Validate hierarchy on create
+[BE] KF3 US-SYS-K3-03 — Validate business rules (SET_MENU, min/max, price)
+[BE] KF3 US-SYS-K3-04 — Query + aggregate data realtime cho report
+[BE] KF3 US-SYS-K3-05 — Cache aggregate report data
+[FE] KF3 US-SYS-K3-06 — Render charts (line/bar/pie) client-side
+[BE] KF3 US-SYS-K3-07 — Generate Excel/PDF export files
+[BE] KF3 US-SYS-K3-08 — Write audit log mọi master data change
+[BE] KF3 US-SYS-K3-10 — Route AI request → AI service endpoint
+[BE] KF3 US-SYS-K3-11 — Enforce permission check mọi master data action
+[BE] KF3 US-SYS-K3-12 — Auto-seed Permission Catalog + Roles khi deploy
+[BE] KF3 US-SYS-K3-13 — Respect 2 visibility flags của item
+[BE] KF3 US-AI-01 — AI nhận question + user context qua API
+[BE] KF3 US-AI-02 — AI chọn/gọi tool từ whitelisted layer (no free-form SQL)
+[BE] KF3 US-AI-03 — AI dùng RAG layer (pgvector) cho domain context
+[BE] KF3 US-AI-04 — AI multi-turn conversation memory
+[BE] KF3 US-AI-05 — AI từ chối khi không data / ngoài scope (no hallucinate)
+[BE] KF3 US-AI-06 — AI trả lời tiếng Việt ngắn gọn + cite source
+[BE] KF3 US-AI-07 — AI return structured response (text + trace + sources)
+[BE] KF3 US-AI-08 — AI kích hoạt từ cron trigger (proactive)
+[BE] KF3 US-AI-09 — AI enforce RBAC ở tool layer

@@ -1,0 +1,229 @@
+STT,Mã,Cụm,Tên nghiệp vụ,Tần suất,Trigger (Kích hoạt),Actor chính,Tiền điều kiện,Các bước thực hiện,Edge case & cách xử lý,Kết quả mong đợi,Trạng thái,Người phụ trách,Ghi chú
+1,A.1,A - Vận hành hàng ngày,Mở ca làm việc của Cashier,1 lần / ca / cashier,Cashier đến đầu giờ làm,Cashier,"Cashier có account, đã chọn Counter context lúc login","1. Cashier mở NextCashier → màn ""Open Shift""
+2. Hệ thống pre-fill cashier_id, counter_id, shift definition
+3. Cashier nhập số tiền mở ca theo từng mệnh giá (500k × n, 200k × n, ...)
+4. Hệ thống tính opening_cash_total + tạo Shift Session (status = OPEN)
+5. Cashier sẵn sàng xử lý bill","- Cashier đã có ca mở ở counter khác → Hệ thống chặn ""Bạn đang có ca #X tại counter Y. Đóng trước đã""
+- Số tiền mở bất thường (vd 50 triệu) → Warning soft nhưng vẫn cho qua, ghi audit
+- Shift definition bị deactivate giữa flow → Dùng snapshot lúc tạo session, không fail","Shift Session được tạo (OPEN); cashier có thể xử lý thanh toán",,,
+2,A.2,A - Vận hành hàng ngày,Đóng ca làm việc của Cashier,1 lần / ca / cashier,Cashier kết thúc ca hoặc bàn giao,Cashier,Có 1 Shift Session đang OPEN cho cashier này,"1. Cashier mở ""Close Shift"" → xem tổng quan: số Ticket xử lý, tổng cash, tổng QR
+2. Hệ thống tính expected_closing_cash = opening + Σ cash transactions
+3. Cashier nhập số tiền đóng ca theo mệnh giá
+4. Hệ thống tính actual_closing_cash + variance = actual − expected
+5. Nếu |variance| > tolerance → bắt buộc nhập lý do
+6. Hệ thống tạo record Shift Session (CLOSED) + sinh báo cáo ca","- Còn QR transaction PENDING → Chặn đóng, yêu cầu xử lý xong
+- Variance lớn (>500k) → Notify Manager, vẫn cho đóng nhưng flag review
+- Còn Ticket OPEN trên counter (chưa thanh toán) → Warning, vẫn cho đóng. Ticket sẽ ở counter context khác lần sau
+- App crash giữa chừng → Reopen close-screen với input đã nhập được giữ lại","Shift Session CLOSED với variance ghi nhận, audit đầy đủ",,,
+3,A.3,A - Vận hành hàng ngày,"Phục vụ khách dine-in (end-to-end, từ ngồi bàn → thanh toán)",Mỗi lượt khách,Khách bước vào nhà hàng,Order Staff / Kitchen / Cashier,Hệ thống đã setup; staff đã login + chọn Counter; Cashier có ca mở,"PHASE 1 - Ngồi bàn:
+1. Khách đến, Order Staff mở Floor Plan (scope theo Counter)
+2. Filter theo Area, chọn bàn Available
+3. Tap ""Open Bill"" → nhập số khách → confirm
+4. Hệ thống tạo Ticket (OPEN), Table → Occupied
+
+PHASE 2 - Order món:
+5. Order Staff duyệt menu NextOrder (filter theo menu_path của Area)
+6. Chọn item:
+   - SINGLE: nhập qty, ghi chú → add CartItem vào draft Order
+   - SET_MENU: modal show Main Components + Choice Categories có validation min/max → confirm → add CartItem có snapshot component
+7. Order Staff review draft, edit/remove item nếu cần
+8. Tap ""Send Order"" → Order DRAFT → SENT; CartItems thành OrderItem (PENDING)
+
+PHASE 3 - Bếp nấu:
+9. OrderItem hiện trên NextKDS, group theo bàn + time
+10. Kitchen tap → status PENDING → PROCESSING
+11. Quá thời gian chờ → KDS flag LATE (derived, không lưu DB)
+12. Nấu xong → READY
+13. Phục vụ → DONE
+
+PHASE 4 - Khách ăn:
+14. Có thể: order thêm (về phase 2) hoặc huỷ món đã serve (→ C.1)
+
+PHASE 5 - Thanh toán: xem A.5
+
+PHASE 6 - Đóng bill:
+16. Ticket → CLOSDED, in receipt, Table → Available
+17. Khách rời","- Bàn có reservation sắp tới (30 phút) → Warning ""Bàn 12 có đặt lúc 14:00, vẫn tiếp tục?""
+- Bàn đã Occupied (race) → Action reject, refresh floor plan
+- Walk-in nhưng hết bàn → Hệ thống không xử, staff offline
+- Item hết hàng (is_available=false) → ẩn khỏi menu; item trong draft sẽ warn trước Send
+- SET_MENU vi phạm min/max → Validation chặn Send
+- Mất mạng lúc Send → CartItems giữ ở DRAFT, retry button. Idempotency key chống double-send
+- Cashier mở bill ở counter đồng thời với Order Staff edit → Optimistic locking phát hiện conflict, prompt merge
+- Bếp hết nguyên liệu giữa lúc nấu → Tap Cancel + reason ""ran out""; system mark CANCELLED, alert Order Staff (→ A.6)
+- OrderItem stuck PROCESSING quá lâu → Đã hiện LATE trên KDS, Manager dashboard surface","Khách được phục vụ + thanh toán; Ticket đóng; Bàn free; audit đầy đủ",,,
+4,A.4,A - Vận hành hàng ngày,Bếp xử lý đơn đến,Liên tục trong ca,Order Staff send 1 Order,Kitchen Staff,NextKDS đang mở; staff đảm trách Kitchen Station đó,"1. KDS hiện Order mới + notification + âm thanh
+2. Kitchen Staff đọc món, ghi chú, số bàn
+3. Mỗi OrderItem: PENDING → PROCESSING (bắt đầu nấu) → READY (đã ra món) → DONE (đã phục vụ)
+4. Nếu hết nguyên liệu → trigger A.6 (Out-of-stock)","- Mark DONE nhầm sớm → Không có undo, staff phải nói nhau. v1 không hỗ trợ revert (có thể thêm sau)
+- Multi-kitchen routing (món đi 2 trạm như Bếp + Bar) → Mỗi station thấy món được route. v1: status ở mức OrderItem (single), last update wins. Document cho staff biết
+- Máy in offline (nếu có) → KDS vẫn hiện, không in được kitchen ticket; alert Manager","OrderItem đi qua các state đúng; FOH có visibility real-time",,,
+5,A.5,A - Vận hành hàng ngày,Cashier xử lý thanh toán,Mỗi Ticket,Khách yêu cầu thanh toán hoặc Order Staff báo,Cashier,Ticket đã mở; có ít nhất 1 OrderItem đã phục vụ,"1. Cashier mở Ticket trong NextCashier - màn ""Bill Review""
+2. Hệ thống auto-apply Discount Policies có is_auto_apply=true và match condition
+3. (Optional) Cashier tap ""Apply more discount"" → chọn policy thủ công nếu match
+4. Hệ thống tính: subtotal − discount + service_charge + VAT = total
+5. Cashier in temporary receipt cho khách xem
+6. Cashier khởi tạo Payment Transaction (tạo Ticket Payment Details, INITIATED)
+7. Cashier chọn phương thức:
+   - Cash → nhập số tiền nhận → SUCCESS ngay
+   - QR → status PENDING; system poll provider; confirm → SUCCESS
+8. Hệ thống track Σ received:
+   - Σ < total → loop về bước 6 (multi-transaction)
+   - Σ = total → tiếp
+   - Σ > total (overpay cash) → cashier trả tiền thừa
+9. Hệ thống hỏi ""Xuất VAT đỏ?"" → có thì nhập name/tax code/address/email
+10. Cashier confirm → Ticket → CLOSDED, in receipt chính thức
+11. Table → Available","- QR provider trả FAILED → mark Payment Detail CANCELLED, loop về chọn phương thức
+- QR PENDING quá lâu (>5 phút) → Cashier có thể cancel manual; provider có thể confirm muộn (hiếm) → race condition xử bằng reconciliation job (out-of-scope v1)
+- Manual discount chọn nhưng không match condition → Validation báo lỗi ""Policy X yêu cầu Area Z, không áp dụng được""
+- Khách đổi ý giữa chừng đã thanh toán 1 phần → Cashier mark remaining cancelled-payment-attempt; Ticket giữ OPEN; trigger E1 (Cancel) cho món refund. Manager judgment
+- Xin VAT đỏ SAU khi đã đóng → trigger C.2 (Reopen Ticket)
+- App crash giữa thanh toán → Reopen Ticket, payment details giữ state cuối, resume
+- Ghi nhầm phương thức → Reopen (C.2) để chỉnh","Ticket thanh toán đủ, CLOSDED, receipt xuất, doanh thu ghi nhận",,,
+6,A.6,A - Vận hành hàng ngày,Item hết hàng,Theo nhu cầu,Bếp phát hiện nguyên liệu / item hết,Kitchen / Order Staff / Cashier,Item hiện đang is_available=true,"1. Kitchen mở NextKDS → ""Item Availability"" → toggle item OFF
+2. Hệ thống update Item.is_available=false
+3. Broadcast real-time:
+   - NextOrder: ẩn item khỏi menu; banner trên các order draft có item này
+   - NextCashier: cùng banner
+4. Order Staff có draft bị ảnh hưởng: remove item hoặc substitute, báo khách
+5. Cashier có OrderItem đã gửi nhưng chưa nấu: trigger C.1 (Cancel)
+6. Khi nhập kho lại: Kitchen toggle ON","- Item là main component của SET_MENU và là cái duy nhất còn → Combo không order được. Banner ""Combo X không khả dụng (thiếu Y)"". Draft đang có combo: warn trước Send
+- Khách đã ăn rồi mới báo hết hàng (out-of-stock declared SAU khi serve) → Không xử lý hệ thống, đó là consumption thật. Manager judgment nếu refund
+- Nhiều item hết cùng lúc → Mỗi cái toggle riêng, FOH nhận notification riêng","Item ẩn khỏi order mới, in-flight order được alert, dịch vụ tiếp tục",,,
+7,B.1,B - Bàn & Reservation,Tạo reservation qua điện thoại,Theo nhu cầu khách,Khách gọi đặt bàn,Order Staff hoặc Cashier,Staff có permission reservation,"1. Staff mở form ""New Reservation""
+2. Nhập: tên khách, SĐT, số khách, target time (ngày + giờ), ghi chú optional
+3. Hệ thống project table availability TẠI target time (xét reservation hiện có + hold window)
+4. Staff chọn bàn từ list available → confirm
+5. Hệ thống tạo Reservation (BOOKED, linked_ticket_id = null)","- Không bàn nào available target time → Show ""slot sớm nhất là X"", staff offer alternative
+- Bàn khách muốn có reservation chồng → Reject pick ""Bàn 5 đã reservation 13:00-15:00 bởi Mr.B"". Chọn bàn khác
+- SĐT dùng cho nhiều reservation (khách thân) → Không xử lý đặc biệt v1, chỉ lưu field (không có customer DB)
+- Reservation trong quá khứ (typo) → Validation chặn save
+- Reservation quá xa tương lai (vd 6 tháng) → Cho phép nhưng flag để review","Reservation BOOKED, hold window sẽ active quanh target time",,,
+8,B.2,B - Bàn & Reservation,Seat khách reservation đến,Theo lượt khách đặt,Khách có reservation đến nhà hàng,Cashier hoặc Order Staff,Có reservation BOOKED hôm nay,"1. Cashier mở ""Reservation List"" → filter today's bookings
+2. Tìm reservation (theo tên hoặc SĐT) → tap ""Seat now""
+3. Hệ thống mở New Bill flow trên bàn đã đặt, pre-fill số khách
+4. Cashier confirm → Ticket được tạo, Reservation.linked_ticket_id set, Reservation → SEATED, Table → Occupied
+5. Khách theo dining flow bình thường (A.3 từ phase 2)","- Khách đến sớm (trước hold window) → Cho phép, warn ""Sớm 45 phút"" nhưng vẫn tiếp tục
+- Khách đến muộn lắm (sau target + grace) → Reservation đã auto-flag hoặc cron mark NO_SHOW. Treat như walk-in hoặc restore reservation (Manager judgment)
+- Bàn đã đặt giờ đang Occupied (có khách walk-in vào) → Hệ thống đề xuất ""swap bàn khác"". Manager có thể cần apologize/arrange
+- Số khách vượt reservation → Cho phép (override), flag audit
+- Khách huỷ tại cửa → trigger B.3","Reservation SEATED, Ticket mở, dining flow bắt đầu",,,
+9,B.3,B - Bàn & Reservation,Huỷ reservation,Theo nhu cầu,Khách gọi huỷ hoặc no-show grace period qua,Staff hoặc System (auto NO_SHOW),Reservation đang BOOKED,"Manual cancel:
+1. Staff mở Reservation List → tìm → ""Cancel""
+2. Staff chọn lý do huỷ (từ lookup Cancellation Reason)
+3. Hệ thống set status → CANCELLED, hold window không áp dụng nữa
+
+Auto NO_SHOW:
+1. Nightly job chạy cuối ngày
+2. Tìm Reservations BOOKED và now > target_time + grace_period
+3. Set status → NO_SHOW (không cần input người)","- Cancel sau khi đã SEATED → Không cho phép (đã thành closed-loop với Ticket). Ticket lifecycle xử thay
+- NO_SHOW nhưng khách đến lúc 22:00 (sau cron) → Cho phép seat anyway, status restore SEATED bằng manual override (Manager judgment)
+- Reservation hold đang block walk-in cùng phút → BR-R2 đã cover: walk-in cho phép kèm warning","Reservation ở terminal state (CANCELLED hoặc NO_SHOW), bàn được free",,,
+10,B.4,B - Bàn & Reservation,Transfer Ticket sang bàn khác,Theo yêu cầu khách,Khách xin đổi bàn,Order Staff hoặc Cashier,Ticket đang OPEN,"1. Staff mở Ticket → ""Transfer Table""
+2. Chọn bàn đích từ Available
+3. Hệ thống update Ticket.table_id; bàn cũ → Available; bàn mới → Occupied
+4. Audit log ""Bill X transferred from Table A to Table B by [staff]""","- Bàn đích đã Occupied → Action reject
+- Bàn đích có reservation sắp tới (15 phút) → Warn, staff confirm
+- Transfer giữa lúc nấu → Không ảnh hưởng OrderItem status, món sẽ được bưng đến bàn mới","Ticket relocated, status cả 2 bàn đúng",,,
+11,B.5,B - Bàn & Reservation,Merge 2 Ticket thành 1,Theo nhu cầu,2 nhóm khách muốn gộp bill (vd nhóm nhập tiệc),Cashier,Cả 2 Ticket đang OPEN,"1. Cashier mở Ticket ""đích"" (cái sống sót)
+2. Tap ""Merge"" → chọn Ticket source từ list
+3. Hệ thống chuyển tất cả OrderItem từ source sang đích; source Ticket → MERGED (có reference tới đích)
+4. Source Table → Available","- 1 hoặc cả 2 Ticket đã thanh toán 1 phần → Chặn merge ""Xử lý partial payment trước đã""
+- 2 Ticket ở Area khác nhau (vd VIP với SC cao, area thường) → Dùng rule area của đích cho merged Ticket. Document
+- Cần undo merge → Không có undo, source vẫn trong audit nhưng line đã move. Manager case-by-case","Ticket đích giữ tất cả item, source preserved trong audit",,,
+12,B.6,B - Bàn & Reservation,Split 1 Ticket thành nhiều,Theo nhu cầu khách,Nhóm muốn trả riêng (tách bill),Cashier,Ticket đang OPEN,"1. Cashier mở Ticket → ""Split""
+2. UI Split mở: gán mỗi OrderItem vào 1 sub-ticket (drag/click)
+3. Cashier tạo N sub-Ticket, mỗi cái share phần của mình
+4. Hệ thống validate: Σ sub-Tickets' totals == original total
+5. Mỗi sub-Ticket xử thanh toán độc lập qua A.5
+6. Ticket gốc đóng khi tất cả sub-Ticket đã pay","- Ticket gốc đã thanh toán 1 phần → Cho phép nhưng prior payment count vào 1 sub-Ticket designated; Cashier chọn cái nào
+- Có discount Ticket-level → Phân bổ proportional cho các sub-Ticket
+- Tổng sub-Ticket không khớp gốc (rounding) → Hệ thống điều chỉnh sub-Ticket lớn nhất. Document","Khách trả riêng, doanh thu tổng được preserved",,,
+13,C.1,C - Sửa lỗi nghiệp vụ,Huỷ OrderItem (sau khi đã gửi bếp),Theo lỗi/đổi ý,Khách đổi ý / item hết / bếp sai,Order Staff hoặc Cashier,OrderItem chưa CANCELLED,"1. Staff mở OrderItem trong chi tiết Ticket
+2. Tap ""Cancel""
+3. Staff chọn Cancellation Reason từ lookup (bắt buộc)
+4. Hệ thống set OrderItem → CANCELLED
+5. Audit log: ai, khi nào, lý do, prior status","- OrderItem = PENDING → Cancel dễ, bếp chưa start
+- OrderItem = PROCESSING → Đang nấu, system cho cancel nhưng warn ""Đang nấu rồi"". Cashier judgment
+- OrderItem = READY hoặc DONE → Đã nấu/serve; cho cancel (vd serve sai món, complaint) nhưng flag là waste trong báo cáo
+- Cancel giữa lúc khách ăn → Ảnh hưởng tổng bill, recompute
+- Cancel sau Ticket đã CLOSDED → Không cho qua flow này, phải dùng C.2","OrderItem CANCELLED, bill adjust, lý do auditable",,,
+14,C.2,C - Sửa lỗi nghiệp vụ,Reopen Ticket đã đóng,Hiếm,Phát hiện sai sau khi Ticket CLOSDED,Cashier + Manager,Ticket CLOSDED,"1. Cashier mở Ticket History → tìm → ""Reopen""
+2. Hệ thống yêu cầu manager authorization (password hoặc approval code)
+3. Manager confirm → Ticket → REOPENED
+4. Cashier sửa: add/remove item, adjust discount, thêm VAT info
+5. Re-process payment nếu total đổi (thu thêm cash hoặc refund manual)
+6. Cashier đóng lại → Ticket → CLOSDED, audit trail còn nguyên","- Ticket cũ hơn X ngày (config) → Reopen chặn ""Bill quá cũ, liên hệ admin""
+- VAT đỏ gốc đã xuất → Phải huỷ VAT gốc và reissue (BR-23, luật thuế VN)
+- Đã reopen trước đó → Cho phép nhưng flag ""Đã reopen lần [date] bởi [manager]"". Multi-reopen cần Owner approve (config)
+- Cần void payment cũ để add new → Cashier flag Payment cũ VOIDED, add new. Audit trail show cả 2
+- Cần refund (overpay original) → Hệ thống không di chuyển tiền, Cashier xử cash refund manual + record reason","Ticket được sửa, CLOSDED lại với audit trail đầy đủ ai/khi/đổi gì",,,
+15,D.1,D - Manager Operations,Manager xem báo cáo + hỏi AI,Hàng ngày / hàng tuần,Daily/weekly review,Manager / Owner,Đã có data từ KF2 operations,"1. Manager login NextERP
+2. Chọn counter context (hoặc ""All"" nếu Owner)
+3. Reports → chọn 1 (vd Overall Revenue)
+4. Apply filter: date range, area, counter, shift
+5. Xem chart + KPI cards + bảng
+6. (Optional) Drill-down click data point → mở detail
+7. (Optional) Export Excel/PDF
+8. Mở AI Chat Panel trên chart → hỏi tiếng Việt
+9. AI giải thích dùng data của chart + filter context
+10. Multi-turn follow-up trong cùng panel
+11. Manager chuyển chart khác → AI session reset","- Không có data trong range → Show placeholder ""no data"", AI từ chối ""Không có data trong khoảng này""
+- AI service offline → Show ""AI tạm thời không khả dụng"", chart vẫn work
+- Manager hỏi out-of-scope (""Dự báo tháng sau"") → AI từ chối lịch sự
+- Filter cho dataset huge → Server timeout, show ""narrow filter thêm""
+- Export PDF fail (formatting) → Fallback Excel","Manager có insight, ra decision, AI usage logged cho quality tracking",,,
+16,D.2,D - Manager Operations,Manager tạo lịch tuần (Schedule),Hàng tuần,Đầu tuần mới,Manager,Có Schedule Template + staff đã set preference,"1. Manager mở Schedule Management trong NextERP
+2. Click ""Generate New Schedule"" → chọn date range + template
+3. Hệ thống chạy greedy auto-draft (most-constrained-first + 12 rules + labor caps)
+4. Hệ thống tạo Schedule (DRAFT) + N Schedule Assignment rows
+5. Manager review - thấy ô trống flag understaffed + warnings
+6. Manager edit drag-drop (override có warning)
+7. Manager tap ""Publish"" → Schedule → PUBLISHED, staff notified","- Không có staff đủ constraint cho slot → Để trống + flag understaffed. Manager thêm tay (override warning nếu cần) hoặc tuyển
+- Manager muốn scrap regenerate → ""Scrap draft"" → Schedule → DELETED. Generate mới
+- Schedule overlap với PUBLISHED hiện có → BR-SC1 chặn ""Date range overlap Schedule X""
+- Edit schedule SAU khi publish → Cho phép, staff bị ảnh hưởng được notify mỗi thay đổi
+- Staff đột xuất UNAVAILABLE (báo bệnh) → Manager edit published schedule, swap cover, staff notify","Schedule PUBLISHED, staff thấy assignment của mình",,,
+17,D.3,D - Manager Operations,Duyệt Shift Swap Request,Theo yêu cầu,2 staff đã thoả thuận swap,Staff A (requester) + Staff B (target) + Manager,"Cả 2 staff có Schedule Assignment đã PUBLISHED","Workflow đầy đủ:
+1. Staff A xem assignment → ""Request Swap"" → pick assignment của Staff B → submit
+2. Swap Request = PENDING_PEER, Staff B notified
+3. Staff B accept → status = PENDING_MANAGER, Manager notified
+4. Manager review trên Approval Queue → check coverage + rule violation
+5. Manager approve → System swap staff_id trên 2 Schedule Assignment; status = APPROVED, cả 2 staff notified","- Staff B decline → status = DECLINED, A informed, A có thể try đồng nghiệp khác
+- Manager reject → status = REJECTED có lý do, A + B đều informed
+- Staff A withdraw trước khi B respond → status = CANCELLED, flow dừng
+- 1 trong 2 assignment đã bị thay đổi trong lúc đợi → Optimistic locking phát hiện, Swap fail ""schedule changed, refresh""
+- Swap tạo labor-cap violation (B giờ >44h/tuần) → Manager thấy warning lúc approve, có thể override (logged)","Swap APPROVED → 2 assignment hoán đổi staff_id; HOẶC terminal state {DECLINED, REJECTED, CANCELLED}",,,
+18,E.1,E - Staff Self-service,Staff set weekly shift preferences,Onboarding + thay đổi,Onboarding hoặc thay đổi cá nhân,Staff,Staff có account,"1. Staff mở ""My Preferences""
+2. Hệ thống show grid 7 × N (thứ × ca)
+3. Staff set mỗi ô: UNAVAILABLE / AVAILABLE / PREFERRED
+4. Save → preference feed vào auto-draft tới","- Staff set tất cả UNAVAILABLE → Hệ thống warn ""Không khả dụng, không được xếp"", vẫn cho phép
+- Staff đổi prefs sau khi schedule đã publish → Không affect schedule hiện tại, chỉ áp dụng generation sau","Preference saved, các auto-draft sau respect",,,
+19,E.2,E - Staff Self-service,Staff request shift swap,Theo nhu cầu,Staff bận 1 ca đã được xếp,Staff,Staff có assignment trong schedule PUBLISHED,Xem D.3 (Manager approve Shift Swap) - đây là bước entry dẫn vào D.3,Xem D.3,Swap Request được tạo PENDING_PEER và đi vào flow D.3,,,
+20,F.1,F - Owner Configuration,Setup spatial layout,Onboarding + updates,Owner setup nhà hàng,Owner,Account Owner sẵn sàng,"1. Owner tạo Counter (vd ""Lễ Tân"", ""Quầy Bar"")
+2. Mỗi Counter → tạo Area (vd ""Tầng 1"", ""Sân vườn"") với % service charge
+3. Mỗi Area → mở Floor Plan editor → đặt Table với shape (vuông/tròn/dài), số ghế, vị trí
+4. Save","- Đổi % service charge giữa ca → Chỉ ảnh hưởng Ticket mới, không in-flight (snapshot lúc open)","Spatial hierarchy thiết lập, Tickets sẽ áp đúng SC/area config",,,
+21,F.2,F - Owner Configuration,Setup menu catalog,Onboarding + updates,Owner setup menu,Owner,Đã có spatial layout,"1. Owner tạo Category (parent/child hierarchy)
+2. Tạo Item (SINGLE hoặc SET_MENU). SET_MENU: Main Components + attach Choice Categories
+3. Tạo Choice Categories với Modifier options + min/max rule
+4. Set menu_path per Area (category nào hiện trên POS của area)
+5. Set ít nhất 1 Price Table có giá cho item","- Soft-delete Item (is_active=false) preserve history, không hard-delete được","Menu catalog ready, item appear POS theo menu_path",,,
+22,F.3,F - Owner Configuration,Setup pricing strategy,Onboarding + updates seasonal,Owner config giá,Owner,Có menu items,"1. Owner tạo nhiều Price Table (vd ""Bảng giá thường"", ""Happy Hour Bar"", ""Combo Tết"")
+2. Mỗi Price Table → set rule activate (time-of-day, area, season toggle)
+3. Mỗi Item per Price Table → set giá
+4. Activate Price Table","- Đổi giá giữa lúc có bill → KHÔNG retroactive, Ticket dùng snapshot giá lúc order","Pricing strategy ready, đổi giá bằng toggle Price Table",,,
+23,F.4,F - Owner Configuration,Setup RBAC + staff accounts,Onboarding + thay đổi nhân sự,Owner config access control,Owner,Permissions + Permission Groups đã seeded,"1. Owner review seeded Permission + Permission Group
+2. Tạo Role (Cashier, Order Staff, Kitchen Staff, Manager) → tick Permission Group
+3. Tạo Staff Account → pick Role từ dropdown (label)
+4. App tự populate StaffAccountPermission với default permissions của Role đó (từ seeder code)
+5. (Optional) Owner customize per-account: tick/untick từng permission trong UI permission-picker
+6. (Removed v0.4) — Không còn Counter access restriction; staff pick bất kỳ Counter active nào khi login","- Lock Staff account không terminate active shift session - họ finish ca hiện tại, sau không mở mới được","RBAC + accounts ready, staff login + scope đúng",,,
+24,G.1,G - System Automated,Cron nightly finalize NO_SHOW,Hàng đêm,Scheduled cron (vd 2h sáng),System,Có Reservation BOOKED,"1. Query Reservations có status BOOKED và target_time + grace_period < now
+2. Update mỗi cái → NO_SHOW
+3. Log audit","- Cron fail → Record vẫn BOOKED nhưng hold window đã expire theo đồng hồ; idempotent next run pick up. Không impact live correctness (hold expire theo clock không theo status)","Reservation no-show được đóng dấu cho report sạch",,,
+25,G.2,G - System Automated,Real-time push (KDS / FOH notifications),Liên tục,Bất kỳ state-changing event,System,WebSocket/SSE infrastructure up,"Trigger các loại:
+- Order sent → KDS notified
+- OrderItem status change → FOH + Cashier notified
+- Item availability toggled → tất cả NextOrder + NextCashier notified
+- Schedule update (published change) → staff bị ảnh hưởng notified","- Dropped connection → client reconnect, miss event re-fetch on reconnect qua query ""since timestamp""","Mọi state change phản ánh real-time trên client tương ứng",,,

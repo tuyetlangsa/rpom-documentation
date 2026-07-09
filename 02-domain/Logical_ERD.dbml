@@ -1,0 +1,2739 @@
+// ============================================================================
+// RPOM — Logical ERD (định dạng dbdiagram.io / dbml)
+// ============================================================================
+// Project   : Restaurant POS and Operations Management Platform
+// Đi kèm    : RPOM_Logical_ERD.md (giải thích + ghi chú từng bảng)
+//             RPOM_Conceptual_ERD.md (nguồn 33-entity gốc)
+// Render    : https://dbdiagram.io
+// ----------------------------------------------------------------------------
+// Quy ước:
+//   - Tên Table & field    : PascalCase
+//   - Primary key          : luôn `Id int [pk, increment]` (hoặc bigint cho bảng volume cao)
+//   - Foreign key column   : `<EntityName>Id` (vd CounterId, BaseUomId, AreaId)
+//   - Date / time naming   :
+//       * Date thuần (không có time)  → suffix `*Date`, type `date`
+//         (vd BeginDate, EndDate, BirthDate)
+//       * Timestamp (date + time, có ms) → suffix `*At`,
+//         type `datetime2(3)` (vd CreatedAt, UpdatedAt, ClosedAt)
+//   - Audit columns (bảng entity):
+//       * Master           : CreatedAt, UpdatedAt, IsActive
+//       * Transactional    : CreatedAt, UpdatedAt (+ Version int nếu cần)
+//       * Append-only      : CreatedAt only
+//       * Junction         : CreatedAt only
+//       * KHÔNG có CreatedById / UpdatedById ở ĐÂU — actor lưu trong AuditLog
+//   - Soft delete          : `IsActive boolean default true` trên master tables
+//   - Concurrency strategy : v1 polling — UpdatedAt datetime2(3) trên
+//                            bảng transactional cần realtime UI;
+//                            Version int chỉ trên Ticket + ScheduleAssignment
+//   - Audit strategy       : 1 bảng AuditLog polymorphic, không FK
+//                            (xem section Cross-cutting cuối file)
+//   - Reference policy     : chỉ lấy pattern, bỏ multi-warehouse/multi-currency/
+//                            multi-language/lot-serial/accounting
+// ============================================================================
+
+Project RPOM {
+  database_type: 'SQL Server'
+  Note: '''
+    RPOM Logical ERD — POS & vận hành cho nhà hàng.
+    Bao gồm Area A + B + C + D + E + F + H + I (AI Operations Assistant)
+    + Cross-cutting AuditLog. Còn lại Area G (Staff Scheduling) sẽ thêm sau.
+  '''
+}
+
+// ============================================================================
+// AREA A — ACCESS CONTROL & STAFF
+// ============================================================================
+// Map từ Conceptual ERD §2.1.A (Role, StaffAccount) + 2 entity bổ sung
+// Permission và PermissionGroup (Conceptual §2.3 RBAC Internals).
+//
+// RBAC đơn giản hoá:
+//   - Role là LABEL trên StaffAccount; KHÔNG mang permissions
+//   - Permission gán TRỰC TIẾP cho account qua StaffAccountPermission
+//   - Default theo role được seed pre-populate khi tạo account
+//   - Runtime check permission: 1 query trên StaffAccountPermission
+//
+// Audit:
+//   - Bỏ CreatedById/UpdatedById khỏi Role, StaffAccount, junction
+//   - Mọi thông tin actor lưu trong AuditLog (xem section Cross-cutting)
+//
+// Số entity     : 4 strong + 1 junction = 5 tables
+// Hub           : StaffAccount (mọi area khác đều tham chiếu)
+//
+// Drop          : Bỏ StaffAccountCounterAccess — staff tự pick Counter lúc
+//                 login (không restrict per-account). Đơn giản hoá setup
+//                 cho nhà hàng nhỏ (1-3 quầy, staff thường luân chuyển).
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Strong entities
+// ----------------------------------------------------------------------------
+
+Table PermissionGroup {
+  Id            int           [pk, increment]
+  Code          varchar(50)   [not null, unique, note: 'Machine-readable: common, master_data, pos, kds, cashier, reporting']
+  Name          nvarchar(100) [not null, note: 'Tên hiển thị trên UI gán permission']
+  Description   nvarchar(500)
+  DisplayOrder  smallint      [not null, default: 0]
+
+  Note: '''
+    Nhóm UI gom các permission cùng subsystem.
+    Glossary §65 — đại diện 1 subsystem của app.
+    Seed bởi dev; user không CRUD được từ UI.
+    Không có audit column: là seed data immutable.
+    Mục đích: GOM NHÓM UI — KHÔNG tham gia vào việc gán quyền runtime.
+  '''
+}
+
+Table Permission {
+  Id                  int           [pk, increment]
+  Code                varchar(100)  [not null, unique, note: 'Machine-readable: view_revenue_report, reopen_ticket, ask_ai, ...']
+  Name                nvarchar(200) [not null]
+  Description         nvarchar(500)
+  PermissionGroupId   int           [not null, ref: > PermissionGroup.Id]
+  DisplayOrder        smallint      [not null, default: 0]
+
+  indexes {
+    PermissionGroupId
+  }
+
+  Note: '''
+    Đơn vị nhỏ nhất của access control — tương ứng 1:1 với action/button
+    trong UI. Glossary §46. Thuộc đúng 1 PermissionGroup (chỉ để gom UI).
+    Seed bởi dev; user không CRUD được từ UI.
+  '''
+}
+
+Table Role {
+  Id            int             [pk, increment]
+  Code          varchar(50)     [not null, unique, note: 'OWNER, MANAGER, CASHIER, ORDER_STAFF, KITCHEN_STAFF, ADMIN_VENDOR, hoặc custom']
+  Name          nvarchar(100)   [not null]
+  Description   nvarchar(500)
+  IsSystemRole  boolean         [not null, default: false, note: 'System role không xoá được, chỉ deactivate. Seed 6 system role.']
+  IsActive      boolean         [not null, default: true]
+  CreatedAt     datetime2(3)    [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)    [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    CHỈ LÀ NHÃN — phân loại staff cho display, filter, report.
+    Glossary §1 + §2.3 đơn giản hoá. KHÔNG mang permission trực tiếp.
+
+    System role seed: Owner, Manager, Cashier, Order Staff, Kitchen Staff,
+    Admin Vendor. IsSystemRole=true bảo vệ khỏi bị xoá.
+
+    Audit: thông tin actor (ai tạo/sửa role) lưu trong AuditLog với
+    EntityType=Role, EntityId=this.Id.
+  '''
+}
+
+Table StaffAccount {
+ Id int [pk, increment]
+ Username varchar(50) [not null, unique]
+ PasswordHash varchar(255) [not null, note: 'bcrypt or argon2 hash; plain password never stored']
+ FullName nvarchar(200) [not null]
+  Phone         varchar(20)
+  Email         varchar(200)
+  RoleId        int             [not null, ref: > Role.Id, note: '1 account = đúng 1 role (chỉ là nhãn — không quyết định quyền)']
+  IsActive      boolean         [not null, default: true, note: 'Soft delete; history account vẫn giữ']
+  IsLocked      boolean         [not null, default: false, note: 'Lock thủ công bởi Owner (FE-21); tách biệt với IsActive']
+  LastLoginAt   datetime2(3)    [note: 'Update mỗi lần login; nullable cho account chưa login bao giờ']
+  CreatedAt     datetime2(3)    [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)    [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    RoleId
+    IsActive
+    (IsActive, IsLocked) [name: 'IX_StaffAccount_Login']
+  }
+
+  Note: '''
+    Tài khoản staff nhà hàng. Là identity cho auth + audit.
+    Glossary §2.1. Là HUB entity — được tham chiếu bởi 8 subject area.
+
+    Permission model: effective permissions =
+      SELECT PermissionId FROM StaffAccountPermission WHERE StaffAccountId = @id
+    Không kế thừa, không override — gán phẳng.
+
+    Audit: actor info lưu trong AuditLog với EntityType=StaffAccount.
+    Để biết "ai tạo account này", query:
+      SELECT TOP 1 ActorFullName FROM AuditLog
+      WHERE EntityType = 'StaffAccount' AND EntityId = @id AND Action = 'CREATE'
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Junction tables
+// ----------------------------------------------------------------------------
+
+Table StaffAccountPermission {
+  StaffAccountId  int           [not null, ref: > StaffAccount.Id]
+  PermissionId    int           [not null, ref: > Permission.Id]
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (StaffAccountId, PermissionId) [pk]
+    PermissionId [name: 'IX_StaffAccountPermission_PermissionId']
+  }
+
+  Note: '''
+    BẢNG gán permission. Quan hệ M:N trực tiếp: account ↔ permission.
+    Runtime auth check chỉ là 1 membership test trên bảng này.
+
+    Population workflow:
+      1. Owner tạo StaffAccount + pick Role (vd "Cashier")
+      2. App seeder map "Cashier" → default permission set
+      3. App INSERT 1 row per default permission vào bảng này
+      4. Owner customize per-account: thêm/bớt permission
+
+    Không có "IsGranted" override — assignment thuần "tồn tại hoặc không".
+    Để thu hồi: DELETE row. Để cấp: INSERT row.
+    Mỗi INSERT/DELETE đều ghi 1 AuditLog row tương ứng.
+  '''
+}
+
+// ============================================================================
+// AREA B — RESTAURANT SETUP / SPATIAL
+// ============================================================================
+// Map từ Conceptual ERD §2.1.B (Counter, Area, Table) + relationship §3.2.B.
+//
+// Hierarchy: Counter → Area → Table (1:N:N chain)
+//
+// Naming: tên bảng "Table" theo Conceptual ERD (thuật ngữ business = Bàn).
+// "Table" là SQL reserved keyword — DDL và raw SQL phải bracket [Table].
+// ORM handle tự động. File dbml dùng `Table "Table" {` (quoted) để parser
+// không confuse keyword với tên bảng.
+//
+// Polling: Table.Status đổi liên tục (mỗi Ticket open/close) → UpdatedAt
+// dùng làm poll cursor cho Floor Plan UI. Counter và Area là master data,
+// ít đổi → không cần poll (UpdatedAt chỉ phục vụ audit).
+//
+// Số entity     : 3 strong, 0 junction trong area này
+//                 (M:N junction "Area ↔ Category" thuộc Area C)
+// ============================================================================
+
+Table Counter {
+  Id            int           [pk, increment]
+  Name          nvarchar(100) [not null, unique, note: 'Display name — vd "Quầy Trung Tâm", "Quầy VIP", "Quầy Sân Vườn"']
+  Note          nvarchar(200)
+  DisplayOrder  smallint      [not null, default: 0]
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Quầy phục vụ — top của spatial hierarchy (Counter → Area → Table).
+    Glossary §3.2 + §38. Master data; ít chỉnh sau khi setup ban đầu.
+
+    Sử dụng:
+      - Login context: mọi operational user pick 1 Counter khi login,
+        scope mọi màn hình kế tiếp (FE-65)
+      - CashDrawerSession scope (Area E): mỗi quầy có 1 OPEN drawer per Counter
+      - AI EOD Summary scope (Area I): Notification có thể scope per Counter
+
+    Audit: actor info trong AuditLog với EntityType=Counter.
+  '''
+}
+
+Table Area {
+  Id            int           [pk, increment]
+  CounterId     int           [not null, ref: > Counter.Id, note: 'Counter cha — Area thuộc đúng 1 Counter']
+  Name          nvarchar(50)  [not null, note: 'Display name trong counter, vd "Phòng VIP 1", "Tầng 2", "Sân Vườn"']
+  Description   nvarchar(200)
+  DisplayOrder  smallint      [not null, default: 0]
+  ServiceChargePercent    decimal(5,2)    [not null, default: 0, note: 'SC% applied to tickets opened in this area']
+  ServiceChargeVatPercent decimal(5,2)    [not null, default: 0, note: 'VAT% applied to the service-charge amount']
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    CounterId
+    (CounterId, IsActive) [name: 'IX_Area_Counter_Active']
+  }
+
+  Note: '''
+    Khu vực trong 1 Counter — gom các Table chung 1 service area.
+    Glossary §3.2.
+
+    Mỗi Area thuộc đúng 1 Counter (FK CounterId bắt buộc).
+    RPOM Area là DANH SÁCH PHẲNG trong Counter — không nested Area,
+    không có parent_id self-ref.
+
+    Quan hệ M:N "Area menu-shows Categories" (Conceptual §3.2.B) được
+    resolve qua junction table `AreaMenuCategory` (định nghĩa ở Area C
+    khi có Category). Không dùng MenuPath denormalized varchar — junction
+    sạch hơn.
+
+    Master data; ít đổi → không cần poll cursor.
+  '''
+}
+
+Table "Table" {
+  Id            int           [pk, increment]
+  AreaId        int           [not null, ref: > Area.Id, note: 'Area cha — Table thuộc đúng 1 Area']
+  Code          varchar(20)   [not null, note: 'Business code unique trong Area (vd "T01", "VIP1", "S5"). Owner đặt.']
+  SeatCount     int           [not null, default: 1, note: 'Số ghế mặc định']
+  Description   nvarchar(200)
+  Status        varchar(20)   [not null, default: 'AVAILABLE', note: 'AVAILABLE | OCCUPIED. State RESERVED tính runtime từ Reservation table.']
+  IsActive      boolean       [not null, default: true, note: 'Soft delete — bàn nghỉ khỏi menu nhưng ticket history vẫn ref được']
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'POLL CURSOR — Floor Plan query WHERE AreaId IN (...) AND UpdatedAt > @since']
+
+  indexes {
+    AreaId
+    (AreaId, UpdatedAt) [name: 'IX_Table_Area_Updated', note: 'Pattern poll cho Floor Plan']
+    (AreaId, Code) [unique, name: 'UX_Table_AreaCode', note: 'Code phải unique trong Area']
+  }
+
+  Note: '''
+    Bàn ăn — physical table trong khu vực phục vụ. Glossary §3.3.
+
+    Tên bảng được quote vì "Table" là SQL reserved keyword (tránh phải
+    bracket liên tục).
+
+    Status lifecycle (Glossary §3.3 + ERD §6.1):
+      AVAILABLE → OCCUPIED → AVAILABLE
+    Transition do Ticket lifecycle (Area E) drive:
+      - Ticket mở ở Table này → Status = OCCUPIED
+      - Ticket close / cancel → Status = AVAILABLE
+    App-layer (hoặc DB trigger) update Status + UpdatedAt trong cùng
+    transaction với Ticket state change. Mỗi transition cũng ghi AuditLog.
+
+    State RESERVED KHÔNG lưu trên Table — compute runtime ở Floor Plan
+    bằng cách JOIN với Reservation (status = BOOKED và target_time trong
+    HOLDING window). Tránh dual source of truth cho câu "bàn này có đang
+    được giữ không".
+
+    Polling: UpdatedAt là cursor. Frontend timer (2-3s) query:
+      GET /api/floorplan?counterId=4&updatedSince=<lastSeenAt>
+      → SELECT * FROM Table dt
+        JOIN Area a ON a.Id = dt.AreaId
+        WHERE a.CounterId = @counterId
+          AND dt.UpdatedAt > @since
+  '''
+}
+
+// ============================================================================
+// AREA C — MENU & CATALOG
+// ============================================================================
+// Map từ Conceptual ERD §2.1.C (Category, Item, ChoiceCategory, PriceTable,
+// PriceTableEntry) + các entity bổ sung + pattern specialization cho SET_MENU.
+//
+// Quyết định thiết kế chính:
+//   - Item là MASTER UNIVERSAL cho MỌI mặt hàng nhà hàng (hàng bán, NVL,
+//     tương lai: CCDC, CSVC, ...). KHÔNG có field "type" trên Item — kind
+//     được drive bởi 2 flag rõ ràng Item.IsStockable + Item.HasRecipe.
+//     Cây Category thuần phục vụ organizational.
+//   - Junction ItemCategory gộp main + sub categorization qua flag IsMain
+//     (thay cho Item.MainCategoryId + ItemSubCategory).
+//   - SET_MENU là 1:1 specialization table trên Item; tồn tại SetMenu row
+//     = Item đó là SET_MENU. Components + ChoiceCategory gộp vào 1 bảng
+//     SetMenuDetail với DetailType discriminator.
+//   - Modifier LÀ MỘT Item. Extra price lưu trên junction Modifier, không
+//     phải trên Item.
+//   - PriceTable có applicability conditions (priority, date/time/dow
+//     window, area filter) để resolve "active price" lúc runtime.
+//
+// Số entity     : 1 lookup + 7 strong + 5 junction = 13 tables
+// Hub           : Item (entity được tham chiếu nhiều nhất ở Area C, D, E, H, I)
+// Realtime UI   : không có (toàn bộ master data) — không cần poll cursor
+//
+// Cross-area dependencies:
+//   - Uom: shared lookup; cũng dùng ở Area H (ItemUomConversion, BomLine)
+//     và Area E (CartItem.UomId, OrderItem.UomId)
+//   - AreaMenuCategory + PriceTableArea: tham chiếu Area (Area B)
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Foundational lookup (shared với các area sau)
+// ----------------------------------------------------------------------------
+
+Table Uom {
+  Id            int           [pk, increment]
+  Code          varchar(20)   [not null, unique, note: 'Machine-readable: kg, g, l, ml, chai, lon, to, phan']
+  Name          nvarchar(50)  [not null, note: 'Display name: Kg, Gam, Lít, Mililít, Chai, Lon, Tô, Phần']
+  Description   nvarchar(200)
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Lookup đơn vị đo (Unit of Measurement). Glossary §3.21.
+    Owner edit được (FE-10 "Quản lý đơn vị đo").
+    Được dùng bởi:
+      - Item.BaseUomId (area này)
+      - ItemUomConversion + BomLine (Area H — conversion per-item + recipe)
+      - CartItem.UomId + OrderItem.UomId (Area E — đơn vị của line item)
+    Conversion giữa các Uom là per-item (không global) — xem ItemUomConversion
+    ở Area H. Cùng "chai" có thể là 750ml cho nước mắm, 330ml cho bia.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Strong entities
+// ----------------------------------------------------------------------------
+
+Table Category {
+  Id              int           [pk, increment]
+  Code            varchar(50)   [not null, unique, note: 'Business code do Owner đặt']
+  Name            nvarchar(100) [not null]
+  Description     nvarchar(500)
+  ParentId        int           [ref: > Category.Id, note: 'Self-ref; null cho root category']
+  Path            varchar(500)  [not null, note: 'Tree path denormalized: vd "1;5;12" — ancestor id phân tách bằng dấu chấm phẩy']
+  Level           smallint      [not null, default: 0, note: 'Depth trong tree; root = 0']
+  DisplayOrder    smallint      [not null, default: 0]
+  IsActive        boolean       [not null, default: true]
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    ParentId
+    Path [name: 'IX_Category_Path']
+  }
+
+  Note: '''
+    Cây phân loại item (self-ref qua ParentId). Glossary §3.5.
+    Mục đích thuần organizational — KHÔNG có discriminator field trên row.
+
+    Item kind (sellable / material / tool / facility) được quyết định bởi
+    EXPLICIT flag trên Item (Item.IsStockable, Item.HasRecipe), KHÔNG bởi
+    việc walk up tree tìm root marker.
+
+    Path + Level là denormalized cache cho query tree nhanh:
+      - Descendants của X: WHERE Path LIKE CAST(X.Id AS varchar) + ';%'
+      - Ancestors của Y: walk các Path token
+      - Roots: WHERE Level = 0
+    App/trigger maintain Path + Level khi INSERT hoặc UPDATE ParentId.
+
+    v1 seed 2 root: "Hàng bán" + "Nguyên vật liệu".
+    Code app reference 2 root này qua canonical Code strings ("HANG_BAN"
+    và "NGUYEN_VAT_LIEU"). ListCategories query expose ?rootCode=<code>
+    trả subtree dùng Path StartsWith (Path semicolon-terminated).
+    FE không hardcode Id. Owner có thể đổi Name hiển thị mà không break
+    code; đổi Code là forbidden (sẽ phá consumer).
+  '''
+}
+
+Table Item {
+  Id                  int             [pk, increment]
+  Code                varchar(50)     [not null, unique, note: 'Item code do Owner đặt: vd "BOPHO01", "COCA-LON", "CHENBAT-DIA"']
+  Name                nvarchar(200)   [not null]
+  Description         nvarchar(500)
+  ImageUrl            nvarchar(500)
+  BaseUomId           int             [not null, ref: > Uom.Id, note: 'Base unit; đơn vị thay thế qua ItemUomConversion (Area H)']
+  VatPercent          decimal(5,2)    [not null, default: 0, note: 'VAT %, vd 10.00 = 10%']
+  IsStockable         boolean         [not null, default: false, note: 'Owner set thủ công. true → có ItemStock row, stock-tracked. false → không track tồn kho (dịch vụ, món nấu on-demand, tài sản cố định, ...). Là source of truth cho logic Area H.']
+  HasRecipe           boolean         [not null, default: false, note: 'Owner set thủ công. true → consumption deduct nguyên liệu qua BomLine của item này. false → consumption deduct trực tiếp item này (nếu IsStockable=true) hoặc không deduct gì (nếu IsStockable=false).']
+  LowStockThreshold   decimal(18,3)   [note: 'Ngưỡng cảnh báo hết hàng theo BaseUomId. Chỉ ý nghĩa khi IsStockable=true; nullable.']
+  KitchenStationId    int             [ref: > KitchenStation.Id, note: 'KitchenStation nấu Item này. NULL khi không cần xuống bếp (nguyên liệu thô, dịch vụ, container SET_MENU, hàng kệ như Coca lon). Direct FK trên Item — cùng Item route về cùng bếp bất kể order từ Area nào.']
+  IsActive            boolean         [not null, default: true]
+  CreatedAt           datetime2(3)    [not null, default: `sysutcdatetime()`]
+  UpdatedAt           datetime2(3)    [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    IsActive
+    IsStockable [name: 'IX_Item_Stockable']
+    KitchenStationId [name: 'IX_Item_KitchenStation']
+  }
+
+  Note: '''
+    Master UNIVERSAL cho mọi mặt hàng nhà hàng — hàng bán, nguyên liệu,
+    tương lai (công cụ, cơ sở vật chất, đồng phục, ...).
+    Hub của Area C, D, E, H, I.
+
+    Item kind quyết định bởi 2 FLAG explicit:
+      IsStockable: item này có ItemStock row + StockMovement ledger không?
+                   Owner tick thủ công per item.
+      HasRecipe:   consumption deduct nguyên liệu qua BomLine (true) hay
+                   deduct chính item này (false)?
+    Cây Category thuần phục vụ menu/UI; code dùng seeded root Category Id
+    để filter theo root (vd "hiển thị item thuộc root Hàng bán").
+
+    Category assignment: qua junction ItemCategory (1 row IsMain=true +
+    0..N row IsMain=false cho sub category).
+
+    SET_MENU marker: tồn tại row trong bảng SetMenu (1:1 với Item).
+    Không có flag/enum trên Item — tách concerns "kind" và "structure".
+
+    Tổ hợp flag (Area H):
+      IsStockable=true,  HasRecipe=false → item vật lý track tồn kho
+                         (vd Coca lon, Bò viên ingredient)
+      IsStockable=false, HasRecipe=true  → món nấu on-demand, nguyên liệu
+                         deduct qua BOM (vd Phở Bò)
+      IsStockable=true,  HasRecipe=true  → batch-prep hiếm (vd Nước dùng
+                         nấu sẵn lưu kho) — allowed nhưng app warn
+      IsStockable=false, HasRecipe=false → dịch vụ / không vật lý
+                         (vd Phí phục vụ; defer nếu chưa dùng v1)
+
+    KitchenStationId: direct FK đến KitchenStation (Area D). Set chỉ cho
+    item ra bếp (thường là HANG_BAN nấu). NULL cho nguyên liệu thô
+    (NGUYEN_VAT_LIEU), hàng kệ ready-to-sell (Coca lon — cashier handle
+    trực tiếp), dịch vụ, container SET_MENU, CCDC/CSVC tương lai.
+    App-layer warn Owner khi tạo item HAS_RECIPE mà chưa set KitchenStationId.
+
+    Drop nhiều column so với legacy POS (~80 cols → 12 cols):
+    accounting, multi-currency, multi-warehouse, lot/serial, manufacturing,
+    excise/import/export tax, cost method (FIFO/LIFO/Avg), MainCategoryId
+    (thay bằng junction ItemCategory), ItemType (thay bằng specialization
+    SetMenu).
+  '''
+}
+
+Table ChoiceCategory {
+  Id            int           [pk, increment]
+  Name          nvarchar(100) [not null, unique, note: 'vd "Loại nước", "Mức độ cay", "Topping"']
+  Note          nvarchar(200)
+  MinChoice     smallint      [not null, default: 1, note: 'Số option tối thiểu customer phải chọn trong group này']
+  MaxChoice     smallint      [note: 'Max; null = unlimited']
+  DisplayOrder  smallint      [not null, default: 0]
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Nhóm modifier option dùng lại. Glossary §3.7.4.
+    Gắn vào SET_MENU qua SetMenuDetail (DetailType = CHOICE_CATEGORY).
+
+    Modifier option chính là Item (link qua junction Modifier với extra-price
+    theo từng ChoiceCategory). Xem bảng Modifier bên dưới.
+  '''
+}
+
+Table PriceTable {
+  Id            int           [pk, increment]
+  Code          varchar(20)   [not null, unique, note: 'Owner đặt: vd "PT-2026", "PT-TET-2026"']
+  Name          nvarchar(150) [not null, note: 'Pricing strategy theme: "Chiến lược giá 2026", "Tết 2026"']
+  Description   nvarchar(500)
+  BeginDate     date          [note: 'Validity start ở strategy-level; variant kế thừa nếu variant.BeginDate IS NULL']
+  EndDate       date          [note: 'Validity end ở strategy-level']
+  IsActive      boolean       [not null, default: true, note: 'Disable cả strategy = disable hết variant trong nó']
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Container top-level cho pricing strategy. Glossary §3.10.
+
+    PriceTable gom 1..N PriceVariant. Logic conditional pricing thật sự
+    nằm trên row PriceVariant; PriceTable chỉ cung cấp validity window
+    strategy-wide + công tắc on/off.
+
+    Examples:
+      "PT-2026"     — Chiến lược giá 2026 (chứa V_DEFAULT, V_HAPPY_HOUR,
+                      V_WEEKEND_DINNER, V_VIP)
+      "PT-TET-2026" — Giá Tết (chứa V_TET, BeginDate=2026-01-20
+                      EndDate=2026-02-10)
+
+    UI pattern: màn PriceTable detail render dạng grid pivot —
+      ROW = Item, COLUMN = PriceVariant, CELL = PriceEntry.Price.
+    Xem RPOM_Logical_ERD.md §7 cho UI grid.
+  '''
+}
+
+Table PriceVariant {
+  Id                int           [pk, increment]
+  PriceTableId      int           [not null, ref: > PriceTable.Id, note: 'Strategy cha — không tồn tại độc lập']
+  Code              varchar(20)   [not null, note: 'V_DEFAULT, V_HAPPY_HOUR, V_VIP, V_TET — unique trong PriceTable']
+  Name              nvarchar(100) [not null]
+  Description       nvarchar(500)
+
+  // 3 chiều condition (NULL/AllAreas = wildcard "all"). Date range kế thừa từ PriceTable.
+  BeginTime         time          [note: 'Inclusive. NULL = áp dụng cả ngày. Vd 14:00 cho happy hour.']
+  EndTime           time          [note: 'Exclusive. NULL = áp dụng cả ngày. Vd 17:00.']
+  DayMask           int           [note: 'Bitmask thứ: Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64. Mon-Fri=31. NULL = mọi ngày.']
+  AppliesToAllAreas boolean       [not null, default: true, note: 'true = áp dụng mọi Area (bỏ qua junction). false = chỉ Area trong junction PriceVariantArea']
+
+  IsActive          boolean       [not null, default: true]
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    PriceTableId
+    (PriceTableId, Code) [unique, name: 'UX_PriceVariant_TableCode']
+    (PriceTableId, IsActive) [name: 'IX_PriceVariant_Active']
+  }
+
+  Note: '''
+    1 "price column" — 1 scenario có giá riêng trong parent PriceTable,
+    với 3 chiều condition (Time × Day × Area) riêng + tập PriceEntry
+    riêng (Item → Price).
+
+    Spec đầy đủ: docs/RPOM_Pricing_Spec.md (Phương án A typed-dim).
+
+    Composition: PriceVariant không tồn tại nếu thiếu PriceTable parent.
+    Delete PriceTable → cascade delete variant.
+
+    Specificity = số chiều specify (non-NULL / non-AllAreas), range 0..3:
+      V_DEFAULT  (NULL, NULL, All)        spec 0
+      V_VIP      (NULL, NULL, [VIP])      spec 1
+      V_HH       (14-17, 31, All)         spec 2
+      V_HH_VIP   (14-17, 31, [VIP])       spec 3
+
+    Resolution algorithm (với itemId, areaId, timestamp hiện tại):
+      1. Filter PriceTable.IsActive + date window cover hôm nay
+      2. Filter variant.IsActive
+      3. TimeMatch: BeginTime NULL HOẶC (BeginTime <= now < EndTime)
+      4. DayMatch:  DayMask NULL HOẶC (DayMask & dayBit) != 0
+      5. AreaMatch: AppliesToAllAreas HOẶC EXISTS PriceVariantArea
+      6. JOIN PriceEntry — chỉ giữ variant có entry cho Item
+      7. ROW_NUMBER PARTITION BY ItemId ORDER BY spec DESC, CreatedAt DESC
+      8. Pick rn=1 → PriceEntry.Price
+    SQL CTE đầy đủ: docs/RPOM_Pricing_Spec.md §13.
+
+    Save-time validator (app layer, KHÔNG enforce ở DB):
+      Reject khi 2 variant CÙNG specificity mà có thể CÙNG match 1 context:
+        spec(A) == spec(B)
+        AND TimeOverlap AND DayOverlap AND AreaOverlap
+      Disjoint dù 1 chiều → OK.
+
+    Mỗi variant có PriceEntry độc lập — cùng Item có thể có giá khác
+    nhau dưới V_DEFAULT vs V_VIP vs V_HAPPY_HOUR.
+
+    Đã bỏ so với thiết kế cũ (v0.X → Plan A):
+      - Priority field — thay bằng specificity tự tính
+      - DaysOfWeek CSV string — thay bằng DayMask int bitmask (AND op O(1))
+      - BeginDate/EndDate cấp variant — kế thừa từ PriceTable
+  '''
+}
+
+Table PriceEntry {
+  Id              int           [pk, increment]
+  PriceVariantId  int           [not null, ref: > PriceVariant.Id, note: 'Trỏ về PriceVariant (không phải PriceTable). Variant nắm condition; entry nắm price.']
+  ItemId          int           [not null, ref: > Item.Id]
+  Price           decimal(18,2) [not null, note: 'Giá cho Item này dưới PriceVariant này']
+  IsVatIncluded   boolean       [not null, default: false, note: 'true → Price đã bao gồm VAT; false → VAT cộng thêm bên trên']
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    PriceVariantId
+    ItemId
+    (PriceVariantId, ItemId) [unique, name: 'UX_PriceEntry_VariantItem']
+  }
+
+  Note: '''
+    Associative: Item × PriceVariant → Price.
+    UNIQUE (PriceVariantId, ItemId) — 1 row cho mỗi tổ hợp (variant, item).
+
+    UI grid pivot: màn PriceTable detail hiển thị
+      ROWS = Items, COLUMNS = PriceVariants, CELLS = PriceEntry.Price
+    với grid layout.
+
+    Entry thuộc về 1 variant cụ thể trong PriceTable, không thuộc trực
+    tiếp PriceTable.
+  '''
+}
+
+Table SetMenu {
+  ItemId        int           [pk, ref: > Item.Id, note: 'PK = FK đến Item. Tồn tại row này = Item là SET_MENU.']
+  Description   nvarchar(500) [note: 'Description riêng cho SET_MENU; bổ sung Item.Description (vd "Combo bữa trưa cho 2 người")']
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    1:1 specialization của Item cho khía cạnh SET_MENU. PK = FK = ItemId.
+
+    Tồn tại row = marker "Item này là SET_MENU". Không cần flag/enum trên
+    Item — query: EXISTS (SELECT 1 FROM SetMenu WHERE ItemId = @id)
+
+    Composition + choice category capture trong SetMenuDetail (bảng gộp
+    với discriminator DetailType). FK từ SetMenuDetail trỏ về SetMenu.ItemId
+    (không phải Item.Id) — DB enforce "chỉ Item là SET_MENU mới có
+    components/choice categories".
+
+    Field SET_MENU-specific tương lai (NumberOfCourses, ServingSize,
+    SetMenuKind enum) có thể thêm vào đây mà không làm bẩn Item.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Junction tables
+// ----------------------------------------------------------------------------
+
+Table ItemCategory {
+  ItemId        int           [not null, ref: > Item.Id]
+  CategoryId    int           [not null, ref: > Category.Id]
+  IsMain        boolean       [not null, default: false, note: 'Đúng 1 row per Item phải IsMain=true (app-enforce; Physical thêm filtered UNIQUE index WHERE IsMain=1)']
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (ItemId, CategoryId) [pk]
+    CategoryId [name: 'IX_ItemCategory_Category']
+    (ItemId, IsMain) [name: 'IX_ItemCategory_ItemMain']
+  }
+
+  Note: '''
+    Junction Item ↔ Category gộp lại. Glossary §3.5.
+    Thay cho Item.MainCategoryId FK + ItemSubCategory junction.
+
+    IsMain semantics:
+      - Đúng 1 row per Item có IsMain = true → phân loại primary
+      - 0..N row per Item có IsMain = false → phân loại sub
+    Ví dụ: "Phở Bò" có các row:
+      (item_pho_bo, cat_pho,        IsMain=true)
+      (item_pho_bo, cat_bestseller, IsMain=false)
+      (item_pho_bo, cat_promotion,  IsMain=false)
+
+    App-enforced constraint (DB filtered unique ở Physical):
+      - Đúng 1 IsMain=true per ItemId
+      - Owner không delete được row IsMain (phải thay row khác trước)
+
+    "Item kind" drive bởi explicit Item flag (IsStockable + HasRecipe),
+    không phải từ Category. Row IsMain dùng cho UI / menu organization
+    và để filter item theo seeded root Category Id (vd "show item dưới
+    root Hàng bán" = Path LIKE '1;%' OR Id=1).
+
+    Reverse index trên CategoryId — POS query "show item gắn tag X".
+  '''
+}
+
+Table SetMenuDetail {
+  Id                int           [pk, increment]
+  SetMenuItemId     int           [not null, ref: > SetMenu.ItemId, note: 'FK đến SetMenu (không phải Item) — DB enforce chỉ Item là SET_MENU mới có detail']
+  DetailType        varchar(20)   [not null, note: 'COMPONENT | CHOICE_CATEGORY — discriminator explicit']
+  ComponentItemId   int           [ref: > Item.Id, note: 'Bắt buộc khi DetailType=COMPONENT; NULL khi CHOICE_CATEGORY']
+  ChoiceCategoryId  int           [ref: > ChoiceCategory.Id, note: 'Bắt buộc khi DetailType=CHOICE_CATEGORY; NULL khi COMPONENT']
+  Quantity          decimal(18,3) [note: 'Bắt buộc khi COMPONENT; NULL khi CHOICE_CATEGORY']
+  IsFixed           boolean       [note: 'Chỉ cho component: true = khách không bỏ/thay được. NULL khi CHOICE_CATEGORY.']
+  DisplayOrder      smallint      [not null, default: 0]
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    SetMenuItemId
+    (SetMenuItemId, DisplayOrder) [name: 'IX_SetMenuDetail_Order']
+    ComponentItemId [name: 'IX_SetMenuDetail_Component']
+    ChoiceCategoryId [name: 'IX_SetMenuDetail_ChoiceCategory']
+  }
+
+  Note: '''
+    Bảng detail gộp gắn vào SET_MENU. Resolve Conceptual §2.3 "Main
+    Component" defer + merge với ChoiceCategory attachment (1 bảng + 1
+    discriminator explicit DetailType).
+
+    Validation (app-layer; Physical có thể thêm CHECK constraint):
+      DetailType = 'COMPONENT'        →
+        ComponentItemId NOT NULL, ChoiceCategoryId NULL,
+        Quantity NOT NULL, IsFixed NOT NULL
+      DetailType = 'CHOICE_CATEGORY'  →
+        ChoiceCategoryId NOT NULL, ComponentItemId NULL,
+        Quantity NULL, IsFixed NULL
+      Self-ref guard: ComponentItemId != SetMenuItemId
+
+    DisplayOrder gộp chung cho component và choice category, để UI
+    order-entry render xen kẽ trong 1 list per SET_MENU.
+
+    Main Component KHÔNG cộng giá (Glossary BR-35); modifier chọn từ
+    CHOICE_CATEGORY detail CÓ THỂ cộng giá (qua junction Modifier.ExtraPrice).
+  '''
+}
+
+Table Modifier {
+  ChoiceCategoryId      int           [not null, ref: > ChoiceCategory.Id]
+  ItemId                int           [not null, ref: > Item.Id, note: 'Item đóng vai trò modifier option trong group này']
+  ExtraPrice            decimal(18,2) [not null, default: 0, note: 'Số tiền cố định cộng vào giá SET_MENU khi modifier này được chọn (nhân với quantity lúc order)']
+  MinPerModifier        int           [not null, default: 0, note: 'Per-option lower bound; 0 = optional']
+  MaxPerModifier        int           [not null, default: 1, note: 'Per-option upper bound; vd 1 = tối đa 1, 5 = tối đa 5 lần']
+  DisplayOrder          smallint      [not null, default: 0]
+  IsActive              boolean       [not null, default: true]
+  CreatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (ChoiceCategoryId, ItemId) [pk]
+    ItemId [name: 'IX_Modifier_Item']
+  }
+
+  Note: '''
+    Junction M:N ChoiceCategory ↔ Item (modifier LÀ Item).
+    Glossary §3.9. Mỗi row = 1 modifier option (1 Item) trong 1 ChoiceCategory,
+    với extra price riêng + constraint per-option riêng.
+
+    Drop IsExtraPricePercent — extra price luôn là số tiền cố định (v1
+    scope; modifier % defer v2 nếu cần).
+
+    Cùng 1 Item có thể là modifier option ở nhiều ChoiceCategory khác
+    nhau với extra price khác nhau.
+      vd "Thêm bò" Item: ExtraPrice=20000 trong "Topping Phở",
+                         ExtraPrice=15000 trong "Topping Bún"
+      vd Item pure-attribute như "Cay nhiều" / "Không hành" cũng là
+                         Item (ExtraPrice=0); để trong Item master ở
+                         sub-category "Modifier-only".
+
+    Group-level constraint (Glossary BR-38):
+      total chọn từ ChoiceCategory ∈ [ChoiceCategory.MinChoice, MaxChoice]
+    Per-option constraint:
+      quantity của CHÍNH modifier này ∈ [MinPerModifier, MaxPerModifier]
+    Cả 2 đều validate real-time lúc order entry.
+  '''
+}
+
+Table AreaMenuCategory {
+  AreaId        int           [not null, ref: > Area.Id, note: 'Area định nghĩa ở Area B']
+  CategoryId    int           [not null, ref: > Category.Id]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (AreaId, CategoryId) [pk]
+    CategoryId [name: 'IX_AreaMenuCategory_Category']
+  }
+
+  Note: '''
+    Junction "menu_path": Category nào hiện trong POS menu của Area này.
+    Resolve M:N "Area menu-shows Categories" (Conceptual §3.2.B).
+
+    Bao gồm parent Category implicit bao gồm TẤT CẢ descendant
+    (Glossary §191). Category.Path support resolution này:
+      Với Area A, item visible là item có Category (main hoặc sub qua
+      ItemCategory) nằm trong junction này HOẶC là descendant của
+      Category nào đó trong junction (walk Path token).
+
+    FK integrity sạch hơn so với denormalized MENUPATH varchar field.
+  '''
+}
+
+Table PriceVariantArea {
+  PriceVariantId  int           [not null, ref: > PriceVariant.Id, note: 'Trỏ về PriceVariant (không phải PriceTable)']
+  AreaId          int           [not null, ref: > Area.Id]
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (PriceVariantId, AreaId) [pk]
+    AreaId [name: 'IX_PriceVariantArea_Area']
+  }
+
+  Note: '''
+    Junction PriceVariant ↔ Area cho applicability variant theo area.
+    Chỉ ý nghĩa khi PriceVariant.AppliesToAllAreas = false.
+
+    Ví dụ: V_VIP variant (AppliesToAllAreas=false) + junction này trỏ
+    đến VIP Area Id → V_VIP chỉ áp dụng khi order từ VIP Area.
+
+    Xem PriceVariant.Note cho thuật toán resolution active-variant đầy đủ.
+  '''
+}
+
+// ============================================================================
+// AREA D — OPERATIONAL CONFIG
+// ============================================================================
+// Map từ Conceptual ERD §2.1.D (Shift, KitchenStation, Printer, DiscountPolicy)
+// + entity bổ sung:
+//   - DiscountPolicyCondition (sub-detail của DiscountPolicy)
+//
+// Quyết định thiết kế:
+//   - Printer TÁCH KHỎI KitchenStation (legacy POS gộp printer field vào
+//     kitchen; RPOM extract ra bảng riêng). Printer có thể gán cho HOẶC
+//     KitchenStation (in kitchen ticket) HOẶC Counter (in receipt cashier)
+//     — XOR qua nullable FK + Type discriminator.
+//   - DiscountPolicy dùng pattern 2-bảng condition (theo Glossary §3.16):
+//     - Discriminator DiscountType trên policy header (TICKET_THRESHOLD |
+//       QUANTITY_ITEM)
+//     - Bảng con DiscountPolicyCondition giữ row condition với field
+//       nullable theo type
+//   - Kitchen routing: direct FK Item.KitchenStationId (Area C). Đơn giản
+//     hoá từ Conceptual §3.2.D có per-Area routing — capstone không cần.
+//
+// Số entity     : 4 strong + 1 sub-detail = 5 tables
+// Realtime UI   : không có (đều master / config) — không cần poll,
+//                 không cần Version int
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Strong entities
+// ----------------------------------------------------------------------------
+
+Table Shift {
+  Id            int           [pk, increment]
+  Code          varchar(20)   [not null, unique, note: 'Owner đặt: vd "S_MORNING", "S_AFTERNOON", "S_NIGHT"']
+  Name          nvarchar(100) [not null]
+  BeginTime     time          [not null, note: 'Giờ bắt đầu mỗi ngày, vd 06:00']
+  EndTime       time          [not null, note: 'Giờ kết thúc mỗi ngày, vd 14:00. Nếu < BeginTime, IsNextDay phải là true.']
+  IsNextDay     boolean       [not null, default: false, note: 'true khi EndTime rơi vào ngày kế tiếp (vd ca đêm 22:00 → 06:00)']
+  Note          nvarchar(200)
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Định nghĩa ca làm việc. Glossary §3.13.
+    Tham chiếu bởi:
+      - Area E: Ticket.ShiftId (ca nào sở hữu doanh thu ticket — resolved từ time-of-day)
+      - Area G (future): StaffWorkSession (clock-in cá nhân cho từng staff)
+      - Area G: ScheduleAssignment.ShiftId (ca staff được assign)
+      - Area G: StaffWeeklyShiftPreference (preference của staff per ca)
+  '''
+}
+
+Table KitchenStation {
+  Id            int           [pk, increment]
+  Code          varchar(20)   [not null, unique, note: 'Owner đặt: vd "BN", "BL", "BAR"']
+  Name          nvarchar(100) [not null, note: 'Display name: "Bếp Nóng", "Bếp Lạnh", "Bar"']
+  Description   nvarchar(200)
+  DisplayOrder  smallint      [not null, default: 0]
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Bếp con — nơi nấu Item cụ thể. Glossary §3.7.6.
+    Tham chiếu bởi:
+      - Area C: Item.KitchenStationId
+      - Area D: Printer (gán printer cho bếp)
+      - Area E: OrderItem.KitchenStationId (món được route về bếp nào lúc order)
+
+    Legacy POS gộp 1 bếp = 1 máy in; RPOM cho phép 1 KitchenStation có 0..N
+    Printer qua Printer.KitchenStationId FK.
+  '''
+}
+
+Table Printer {
+  Id                int           [pk, increment]
+  Code              varchar(20)   [not null, unique, note: 'Owner đặt: vd "PR-BN", "PR-CASHIER-Q1"']
+  Name              nvarchar(100) [not null, note: 'Display name: "Máy in Bếp Nóng", "Máy in Quầy 1"']
+  Type              varchar(20)   [not null, note: 'KITCHEN | CASHIER. KITCHEN → KitchenStationId bắt buộc, CounterId null. CASHIER → CounterId bắt buộc, KitchenStationId null.']
+  KitchenStationId  int           [ref: > KitchenStation.Id, note: 'XOR với CounterId. Set khi Type=KITCHEN.']
+  CounterId         int           [ref: > Counter.Id, note: 'XOR với KitchenStationId. Set khi Type=CASHIER. FK đến Counter (Area B).']
+  IpAddress         varchar(45)   [note: 'IP máy in; support IPv4 (15) + IPv6 (45) max']
+  PrinterName       nvarchar(100) [note: 'Tên máy in OS-level (Windows printer share name)']
+  PrintCopy         smallint      [not null, default: 1, note: 'Số bản in mỗi job']
+  IsActive          boolean       [not null, default: true]
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    Type
+    KitchenStationId [name: 'IX_Printer_KitchenStation']
+    CounterId [name: 'IX_Printer_Counter']
+  }
+
+  Note: '''
+    Máy in vật lý. Glossary §3.14. Tách khỏi KitchenStation (legacy POS
+    gộp 2 concept printer + kitchen).
+
+    Assignment XOR (app-enforce; Physical thêm CHECK constraint):
+      Type = 'KITCHEN'  → KitchenStationId NOT NULL, CounterId NULL
+                          → in kitchen ticket cho bếp này
+      Type = 'CASHIER'  → CounterId NOT NULL, KitchenStationId NULL
+                          → in bill/receipt cho quầy này
+
+    1 KitchenStation có 0..N Printer (nhiều máy, vd primary + backup).
+    1 Counter có 0..N CASHIER Printer (vd 1 máy in bill, 1 máy in VAT
+    invoice).
+
+    FK đến Counter là forward-declared; Counter định nghĩa ở Area B.
+  '''
+}
+
+Table DiscountPolicy {
+  Id                  int           [pk, increment]
+  Code                varchar(20)   [not null, unique, note: 'Owner đặt: vd "DP-COMBO3", "DP-BILL500K"']
+  Name                nvarchar(150) [not null]
+  Description         nvarchar(500)
+  DiscountType        varchar(30)   [not null, note: 'TICKET_THRESHOLD | QUANTITY_ITEM. Quyết định field nào dùng trong DiscountPolicyCondition.']
+  IsAutoApply         boolean       [not null, default: false, note: 'true = system tự apply khi match; false = cashier phải tự pick lúc payment']
+  DaysOfWeek          varchar(20)   [note: 'Dấu phẩy 1=Mon..7=Sun; null = mọi ngày. Glossary §3.16.3.']
+  IsActive            boolean       [not null, default: true]
+  CreatedAt           datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt           datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Rule giảm giá. Glossary §3.16. 2 type:
+      TICKET_THRESHOLD — trigger bởi tổng ticket; discount chia đều cho
+                         các line item
+      QUANTITY_ITEM    — trigger bởi quantity của 1 Item cụ thể; discount
+                         áp dụng cho item đó
+
+    Owner tạo nhiều policy; nhiều policy active cùng lúc được. Mỗi policy
+    có 1..N condition row trong DiscountPolicyCondition.
+
+    BR-09: không cho ad-hoc cashier discount — mọi discount phải từ policy.
+    Nếu cashier cần bù tay, Owner pre-create policy Manual (IsAutoApply=false)
+    để cashier pick.
+
+    AuditLog ghi mọi action apply/remove discount trên Ticket.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Sub-detail entities
+// ----------------------------------------------------------------------------
+
+Table DiscountPolicyCondition {
+  Id                  int           [pk, increment]
+  DiscountPolicyId    int           [not null, ref: > DiscountPolicy.Id, note: 'Policy cha — cascade delete']
+  // Điều kiện (field nào dùng phụ thuộc parent.DiscountType)
+  ThresholdAmount     decimal(18,2) [note: 'Cho TICKET_THRESHOLD: subtotal ticket phải >= mức này. NULL cho QUANTITY_ITEM.']
+  ItemId              int           [ref: > Item.Id, note: 'Cho QUANTITY_ITEM: Item nào trigger discount. NULL cho TICKET_THRESHOLD.']
+  QuantityThreshold   decimal(18,3) [note: 'Cho QUANTITY_ITEM: khách phải mua >= số lượng này ItemId mới trigger. NULL cho TICKET_THRESHOLD.']
+  AreaId              int           [ref: > Area.Id, note: 'Optional scope: condition chỉ áp dụng khi order từ Area này. NULL = áp dụng mọi Area. FK đến Area (Area B).']
+  // Discount payout
+  ApplyType           varchar(10)   [not null, note: 'PERCENT | FIXED']
+  DiscountValue       decimal(18,2) [not null, note: 'Khi ApplyType=PERCENT: 0-100 %. Khi ApplyType=FIXED: số tiền VND.']
+  DisplayOrder        smallint      [not null, default: 0]
+  CreatedAt           datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt           datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    DiscountPolicyId
+    ItemId [name: 'IX_DiscountPolicyCondition_Item']
+    AreaId [name: 'IX_DiscountPolicyCondition_Area']
+  }
+
+  Note: '''
+    Row condition của 1 DiscountPolicy. Resolve Conceptual §2.3 defer.
+
+    Nhiều condition row per policy hỗ trợ tier discount:
+      vd policy "Bill threshold" có các row:
+        (threshold=300k, area=null, apply=PERCENT, value=5)   → 5% nếu >=300k
+        (threshold=500k, area=null, apply=PERCENT, value=10)  → 10% nếu >=500k
+        (threshold=1M,   area=null, apply=FIXED,   value=200k) → off 200k nếu >=1M
+      → tier match cao nhất thắng (resolution ở app-layer)
+
+      vd policy "Quantity-based combo":
+        (item=combo_x, qty=3, area=khu_b, apply=PERCENT, value=10) → 10% off
+            nếu buy >=3 combo X ở Khu B
+
+    Field nào dùng phụ thuộc parent.DiscountType (app-enforce):
+      TICKET_THRESHOLD →  ThresholdAmount NOT NULL,
+                          ItemId NULL, QuantityThreshold NULL
+      QUANTITY_ITEM   →  ThresholdAmount NULL,
+                          ItemId NOT NULL, QuantityThreshold NOT NULL
+
+    AreaId luôn optional bất kể type — khi set, condition scope vào order
+    từ Area đó.
+
+    Glossary §3.16.1 + §3.16.2.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Operations tables (bổ sung)
+// ----------------------------------------------------------------------------
+
+Table IngredientLock {
+  ItemId          int           [pk, ref: > Item.Id, note: 'PK = FK to Item.Id (nguyên liệu bị khoá)']
+  LockedByStaffId int           [not null, ref: > StaffAccount.Id]
+  Note            nvarchar(500)
+  LockedAt        datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: 'Khóa "hết hàng" nguyên liệu toàn hệ thống. Presence = locked. Cascade lock qua ItemAreaLock (IsIngredientLock=true) cho món HasRecipe dùng nguyên liệu này. (Operations/IngredientLock.cs)'
+}
+
+Table KitchenOrderPin {
+  KitchenStationId int           [not null, ref: > KitchenStation.Id]
+  OrderId          bigint        [not null, ref: > "Order".Id]
+  PinnedAt         datetime2(3)  [not null, note: 'Pin timestamp — later pins appear above earlier ones']
+  PinnedByStaffId  int           [not null, ref: > StaffAccount.Id]
+
+  indexes {
+    (KitchenStationId, OrderId) [pk, name: 'pk_kitchen_order_pins']
+  }
+
+  Note: 'Pin 1 order to top of KDS screen per kitchen station. Unpin = delete row. (Operations/KitchenOrderPin.cs)'
+}
+
+// ----------------------------------------------------------------------------
+// Junction tables
+// ----------------------------------------------------------------------------
+
+// Note: ItemKitchenRouting junction đã loại bỏ.
+// Kitchen routing đơn giản hoá thành direct FK Item.KitchenStationId (Area C).
+// Cùng Item route về cùng bếp bất kể order từ Area nào.
+
+// ============================================================================
+// AREA E — SALES TRANSACTION / OPERATIONS CORE
+// ============================================================================
+// Map từ Conceptual ERD §2.1.E (Ticket, Order, CartItem, OrderItem,
+// TicketPaymentDetail, CashDrawerSession) + entity bổ sung:
+//   - CartItemDetail (sub-detail của CartItem)
+//   - OrderItemDetail (sub-detail của OrderItem)
+//   - CashDrawerCashCount (sub-detail của CashDrawerSession)
+//   - EInvoice (1:1 specialization của Ticket)
+//   - PaymentMethod (lookup)
+//   - CancellationReason (lookup)
+//   - Denomination (lookup cho cash count)
+//
+// Số entity     : 6 transactional/strong + 5 sub-detail/spec/aggregate +
+//                 3 lookup = 14 tables
+// Hub           : Ticket (transaction trung tâm, được ref bởi Order, payment,
+//                 e-invoice, scope AI notification, reservation seating)
+//
+// Realtime UI (pattern poll qua UpdatedAt cursor):
+//   - Ticket (màn POS detail, list active ticket)
+//   - Order (kitchen pending list)
+//   - CartItem (QR shared cart sync)
+//   - OrderItem (KDS status board)
+//   - TicketPaymentDetail (progress payment async QR)
+//   - CashDrawerSession (cashier dashboard)
+//
+// Optimistic concurrency (Version int):
+//   - Ticket: multi-staff edit (waiter add + cashier discount + manager approve)
+//   - CashDrawerSession: 1 OPEN drawer per Counter, Version chống race
+//     "open drawer khi quầy đã có drawer chưa đóng"
+//
+// Snapshot field (audit-immutability — giữ pattern legacy POS):
+//   - CartItem/OrderItem: ItemName, ItemCode, UnitPrice copy lúc order.
+//     Sau này Item bị rename/đổi giá, ticket cũ vẫn show value gốc.
+//   - CartItemDetail/OrderItemDetail: ItemName, ExtraPrice snapshot.
+//   - CashDrawerCashCount: Subtotal (Quantity × Denomination.FaceValue
+//     lúc đếm).
+//
+// Staff actor info: KHÔNG snapshot trên row transaction (chỉ FK). AuditLog
+// snapshot tên actor per action (vd "Cashier A mở ticket; Cashier B đóng
+// ticket"). FK trên Ticket chỉ lưu assignment hiện tại; staff rename →
+// display tự update.
+//
+// Cross-area dependencies:
+//   - Area B: Table, Area, Counter
+//   - Area C: Item, Uom
+//   - Area D: Shift, KitchenStation, DiscountPolicy
+//   - Area A: StaffAccount
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Lookups
+// ----------------------------------------------------------------------------
+
+Table PaymentMethod {
+  Id            int           [pk, increment]
+  Code          varchar(20)   [not null, unique, note: 'CASH | QR | CARD (tương lai)']
+  Name          nvarchar(100) [not null]
+  Description   nvarchar(200)
+  DisplayOrder  smallint      [not null, default: 0]
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Lookup payment method. Glossary §3.12.
+    v1 seed: CASH, QR (Card defer v2).
+    Mỗi method có config riêng (account QR provider, ...) handle ở
+    app/integration layer, không phải schema này.
+  '''
+}
+
+Table CancellationReason {
+  Id            int           [pk, increment]
+  Code          varchar(30)   [not null, unique, note: 'CUS_CHANGE_MIND | OUT_OF_STOCK | WRONG_DISH | FOREIGN_OBJECT | QUALITY | OTHER']
+  Name          nvarchar(100) [not null, note: 'Display: "Khách đổi ý", "Hết hàng", "Sai món", "Dị vật", "Chất lượng kém", "Khác"']
+  DisplayOrder  smallint      [not null, default: 0]
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Lookup reason huỷ pre-defined. Glossary §4.6.
+    Ref bởi OrderItem (huỷ món), Ticket (huỷ ticket),
+    Reservation (huỷ booking — Area F).
+    Owner quản lý list. "OTHER" là catch-all với note optional.
+  '''
+}
+
+Table Denomination {
+  Id            int           [pk, increment]
+  FaceValue     decimal(18,2) [not null, unique, note: 'Mệnh giá VND: 500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100']
+  Name          nvarchar(50)  [not null, note: 'Display: "500.000đ", "200.000đ", "100.000đ"...']
+  DisplayOrder  smallint      [not null, default: 0, note: 'Thường sort desc theo FaceValue']
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    Lookup mệnh giá VND. Dùng bởi CashDrawerCashCount cho cashier
+    đếm tiền open/close drawer (FR-04, FR-05).
+    Owner có thể disable mệnh giá ít dùng (vd 200đ, 500đ).
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Cash drawer session (per-Counter money tracking — independent of who is on duty)
+// ----------------------------------------------------------------------------
+
+Table CashDrawerSession {
+  Id                      bigint        [pk, increment]
+  CounterId               int           [not null, ref: > Counter.Id, note: 'Quầy nào — 1 OPEN drawer per Counter (filtered unique).']
+  ShiftId                 int           [not null, ref: > Shift.Id, note: 'Ca làm việc được chọn khi mở drawer. Ticket.ShiftId suy từ đây, không từ request.']
+
+  OpenedByStaffAccountId  int           [not null, ref: > StaffAccount.Id, note: 'Staff đã mở (cần permission cash_drawer:open).']
+  OpenedAt                datetime2(3)  [not null]
+  OpeningCash             decimal(18,2) [not null, default: 0, note: 'Tổng CashDrawerCashCount Phase=OPENING subtotal.']
+
+  ClosedByStaffAccountId  int           [ref: > StaffAccount.Id, note: 'Staff đã đóng (cần permission cash_drawer:close). CÓ THỂ KHÁC OpenedBy — vd manager force-close hoặc giao ca.']
+  ClosedAt                datetime2(3)  [note: 'NULL trong khi OPEN.']
+  ExpectedClosingCash     decimal(18,2) [note: 'OpeningCash + Σ cash payment thu - Σ tiền thừa đưa. Tính lúc close. NULL trong khi OPEN.']
+  ActualClosingCash       decimal(18,2) [note: 'Tổng CashDrawerCashCount Phase=CLOSING subtotal. NULL trong khi OPEN.']
+  Variance                decimal(18,2) [note: 'ActualClosingCash - ExpectedClosingCash. Chỉ log, không block close.']
+
+  Status                  varchar(20)   [not null, default: 'OPEN', note: 'OPEN | CLOSED']
+  Notes                   nvarchar(500)
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — cashier dashboard refresh.']
+  Version                 int           [not null, default: 0, note: 'Optimistic concurrency — chống race "open drawer khi quầy đã có drawer chưa đóng".']
+
+  indexes {
+    OpenedByStaffAccountId
+    ClosedByStaffAccountId
+    OpenedAt
+    (CounterId, Status) [name: 'IX_CashDrawerSession_Counter_Status']
+    CounterId [unique, name: 'UX_CashDrawerSession_Counter_Open', note: 'Filtered unique — chỉ enforce khi Status = OPEN. 1 drawer per Counter tại 1 thời điểm.']
+  }
+
+  Note: '''
+    Phiên quầy tiền mặt theo Counter — KHÔNG phải session cá nhân của
+    staff. Personal clock-in/clock-out là việc riêng (StaffWorkSession,
+    sẽ làm sau).
+
+    Quy tắc mở/đóng:
+      - 1 OPEN drawer per Counter tại 1 thời điểm (filtered unique).
+      - Permission cash_drawer:open cho phép mở.
+      - Permission cash_drawer:close cho phép đóng — KHÔNG yêu cầu
+        cùng người đã mở. Cashier ca sáng đóng quầy, cashier ca chiều
+        mở quầy mới. Manager/Owner cũng có thể force-close.
+
+    OpeningCash snapshot lúc mở từ CashDrawerCashCount Phase=OPENING.
+    ActualClosingCash snapshot lúc đóng. Variance log vào AuditLog
+    nhưng KHÔNG block close. Owner review variance trong báo cáo.
+  '''
+}
+
+Table CashDrawerCashCount {
+  Id                      int           [pk, increment]
+  CashDrawerSessionId     bigint        [not null, ref: > CashDrawerSession.Id]
+  DenominationId          int           [not null, ref: > Denomination.Id]
+  Phase                   varchar(10)   [not null, note: 'OPENING | CLOSING']
+  Quantity                int           [not null, default: 0, note: 'Số tờ của mệnh giá này']
+  Subtotal                decimal(18,2) [not null, default: 0, note: 'Snapshot: Quantity × Denomination.FaceValue lúc đếm.']
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (CashDrawerSessionId, Phase, DenominationId) [unique, name: 'UX_CashDrawerCashCount']
+    (CashDrawerSessionId, Phase) [name: 'IX_CashDrawerCashCount_SessionPhase']
+  }
+
+  Note: '''
+    Chi tiết đếm tiền theo mệnh giá, theo phase (OPENING vs CLOSING).
+    Lên đến 2N row mỗi session (N = active Denominations).
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Ticket — hub of operations
+// ----------------------------------------------------------------------------
+
+Table Ticket {
+  Id                      bigint        [pk, increment]
+  Code                    varchar(30)   [not null, unique, note: 'Business code do Owner đặt hoặc auto-gen: vd "T-2026-001-Q1"']
+
+  // Spatial context (denormalized cho query nhanh — Table là source of truth)
+  TableId                 int           [not null, ref: > "Table".Id, note: 'Ticket mở ở bàn nào (Area B)']
+  AreaId                  int           [not null, ref: > Area.Id, note: 'DENORM từ Table → Area, query "ticket ở area X" nhanh']
+  CounterId               int           [not null, ref: > Counter.Id, note: 'DENORM từ Area → Counter, query "ticket ở counter X" nhanh']
+
+  // Cash drawer + shift binding
+  CashDrawerSessionId     bigint        [not null, ref: > CashDrawerSession.Id, note: 'Phiên quầy đang active khi ticket mở. Dùng cho audit + report doanh thu theo cashier.']
+  ShiftId                 int           [not null, ref: > Shift.Id, note: 'DENORM từ time-of-day lúc mở ticket — cho report "doanh thu ca sáng" độc lập với cash drawer.']
+
+  // Customer + staff
+  GuestCount              smallint      [not null, default: 1, note: 'Số khách; mặc định 1; staff update nếu cần']
+  WaiterStaffId           int           [ref: > StaffAccount.Id, note: 'Order Staff take ticket. Nullable cho QR self-order (Guest actor — Glossary §1).']
+  ManagerStaffId          int           [ref: > StaffAccount.Id, note: 'Manager approve exception (discount > threshold, ...). Nullable khi không cần manager action.']
+
+  // Lifecycle
+  Status                  varchar(20)   [not null, default: 'OPEN', note: 'OPEN | CLOSED | CANCELLED (CHECK ck_ticket_status). CLOSED và CANCELLED đều là HARD terminal — không reopen.']
+  OpenedAt                datetime2(3)  [not null, default: `sysutcdatetime()`]
+  ClosedAt                datetime2(3)  [note: 'Khi payment settle xong và ticket đóng']
+  CancelledAt             datetime2(3)  [note: 'Nullable; set khi ticket bị cancel toàn bộ']
+  CancellationReasonId    int           [ref: > CancellationReason.Id, note: 'Bắt buộc khi CancelledAt set']
+  CancellationNote        nvarchar(500)
+
+  // Tiền — đều là snapshot lúc close
+  Subtotal                decimal(18,2) [not null, default: 0, note: 'Σ OrderItem.LineTotal (chỉ item đã sent; cancelled excluded)']
+  DiscountPolicyId        int           [ref: > DiscountPolicy.Id, note: 'DiscountPolicy nào được apply (nullable nếu không discount)']
+  DiscountPercent         decimal(5,2)  [not null, default: 0, note: 'Ticket-level discount % the cashier set / a policy resolved']
+  DiscountAmount          decimal(18,2) [not null, default: 0, note: 'Tổng discount đã apply (phân bổ qua line item theo Glossary)']
+  ServiceChargePercent    decimal(5,2)  [not null, default: 0, note: 'Snapshot từ Area.ServiceChargePercent (hoặc Restaurant Profile) lúc payment']
+  ServiceChargeAmount     decimal(18,2) [not null, default: 0]
+  ServiceChargeVatPercent decimal(5,2)  [not null, default: 0, note: 'VAT% applied to the service-charge amount. Snapshot from Area at open']
+  LineDiscountTotal       decimal(18,2) [not null, default: 0, note: 'Σ OrderItem.LineDiscountAmount']
+  TicketDiscountTotal     decimal(18,2) [not null, default: 0, note: 'Σ OrderItem.TicketDiscountAmount']
+  VatPercent              decimal(5,2)  [not null, default: 0, note: 'Snapshot VAT mặc định lúc payment']
+  VatAmount               decimal(18,2) [not null, default: 0]
+  TotalAmount             decimal(18,2) [not null, default: 0, note: 'Số tiền cuối cùng phải trả: Subtotal - DiscountAmount + ServiceChargeAmount + VatAmount']
+  RoundingAdjustment      decimal(18,2) [not null, default: 0, note: 'TotalAmount − (Subtotal − Discount + SC + VAT). Printed as "Làm tròn ±X"']
+  PaidAmount              decimal(18,2) [not null, default: 0, note: 'Σ TicketPaymentDetail.Amount cho payment SUCCESS']
+  RefundAmount            decimal(18,2) [not null, default: 0, note: 'MAX(0, PaidAmount − TotalAmount) — overpay to be refunded']
+  ChangeAmount            decimal(18,2) [not null, default: 0, note: 'Tiền thừa trả khách (chỉ relevant khi trả thừa tiền mặt)']
+  ReservationId           bigint        [ref: > Reservation.Id, note: 'Set when ticket opened from reservation seating. NULL for walk-ins.']
+
+  // Customer Self-Order (NextGuest subsystem)
+  GuestQrToken            varchar(20)   [note: 'Random opaque 20-char token. NULL khi QR self-order chưa enable. UNIQUE khi set. Revoke khi ticket đóng hoặc staff regen.']
+  GuestQrGeneratedAt      datetime2(3)
+
+  Notes                   nvarchar(500)
+
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — màn Ticket Detail + list Active Tickets refresh realtime']
+  Version                 int           [not null, default: 0, note: 'Optimistic concurrency — multi-staff edit risk (waiter add + cashier discount + manager approve đồng thời)']
+
+  indexes {
+    (CounterId, Status, UpdatedAt) [name: 'IX_Ticket_Counter_Active', note: 'List active ticket per counter, polled']
+    (AreaId, Status) [name: 'IX_Ticket_Area_Status']
+    TableId
+    CashDrawerSessionId
+    GuestQrToken [unique, name: 'UX_Ticket_GuestQrToken', note: 'Filtered: chỉ enforce uniqueness khi token IS NOT NULL (Physical: WHERE GuestQrToken IS NOT NULL)']
+    Status
+  }
+
+  Note: '''
+    Hoá đơn — entity transaction trung tâm. Glossary §4.1.
+    Hub: ref bởi Order, TicketPaymentDetail, EInvoice (1:1), Reservation
+    (Area F — khi ARRIVED), scope AI Notification.
+
+    Status lifecycle (Glossary §6.1; không reopen):
+      OPEN → CLOSED    (payment settled; happy path)
+      OPEN → CANCELLED (huỷ ticket toàn bộ với reason)
+    Cả CLOSED và CANCELLED đều HARD terminal. Không có flow CLOSED → OPEN.
+    Nếu cần re-emit bill post-close, mở 1 Ticket MỚI.
+
+    AreaId + CounterId + ShiftId denormalized để query nhanh. App-layer
+    phải maintain consistency khi Table đổi (rare — transfer table flow).
+    Trigger hoặc save method handle denorm.
+
+    Money field là computed snapshot lúc payment. Khi ticket OPEN, app
+    recompute mỗi lần line/discount đổi nhưng chỉ persist value cuối lúc
+    payment. AuditLog capture intermediate change.
+
+    Drop nhiều cột so với legacy POS (~70 cols → ~25 cols): multi-currency,
+    customer master (anonymous theo Glossary §9), VIP/promo card,
+    hold/hour/tip/refund/retail/rose/invoice flag (tách bảng EInvoice cho
+    v1), 5 tax field ngoài VAT, POS terminal binding, employee name
+    snapshot (actor lưu AuditLog), reservation hour billing.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Order — batch send to kitchen
+// ----------------------------------------------------------------------------
+
+Table "Order" {
+  Id                bigint        [pk, increment]
+  TicketId          bigint        [not null, ref: > Ticket.Id]
+  OrderNumber       smallint      [not null, note: 'Sequential trong ticket: 1 (đợt 1), 2 (đợt 2), ... cho display "Đợt 1", "Đợt 2".']
+  Status            varchar(20)   [not null, default: 'DRAFT', note: 'DRAFT | SENT | PROCESSING | DONE | DELETED (CHECK ck_order_status). PROCESSING/DONE là rollup state từ children — app layer update Order.Status khi OrderItem status đổi.']
+  SentAt            datetime2(3)  [note: 'Set khi transition DRAFT → SENT; NULL ngoài ra']
+  CreatedByStaffId  int           [ref: > StaffAccount.Id, note: 'Staff tạo order đợt này (waiter hoặc Guest=NULL cho QR self-order)']
+  Notes             nvarchar(500)
+
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — kitchen pending list, waiter cart sync']
+  Version           int           [not null, default: 0, note: 'Optimistic concurrency — race waiter add cart vs. send-to-kitchen']
+
+  indexes {
+    TicketId
+    (TicketId, OrderNumber) [unique, name: 'UX_Order_TicketSequence']
+    (Status, UpdatedAt) [name: 'IX_Order_Status_Updated', note: 'KDS query: order SENT/PROCESSING, refresh']
+  }
+
+  Note: '''
+    1 đợt gửi bếp. Glossary §4.3.
+    1 ticket có nhiều Order (nhiều đợt; vd khách gọi món chính đợt 1
+    lúc 12:00, gọi thêm đồ uống đợt 2 lúc 12:30).
+
+    State machine:
+      DRAFT → SENT          (Waiter bấm "Gửi bếp"; CartItem → OrderItem;
+                             cart clear)
+      DRAFT → DELETED       (Order staff xoá hết món HOẶC cashier đóng
+                             ticket khi Order vẫn DRAFT)
+      SENT → PROCESSING     (Kitchen staff bump ≥1 OrderItem con sang
+                             PROCESSING; rollup — app layer update parent
+                             khi child đổi)
+      PROCESSING → DONE     (Tất cả OrderItem con DONE hoặc CANCELLED, HOẶC
+                             order staff manually confirm done)
+
+    DONE và DELETED là terminal. SENT/PROCESSING là stored state (không
+    compute lúc read) để query/index nhanh.
+
+    Tên "Table" và "Order" đều quote vì là SQL Server reserved keyword.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// CartItem — line trong DRAFT order (cart)
+// ----------------------------------------------------------------------------
+
+Table CartItem {
+  Id              bigint        [pk, increment]
+  OrderId         bigint        [not null, ref: > "Order".Id, note: 'Order cha — phải Status=DRAFT mới mutate được']
+
+  // Item reference + snapshot (immutability pattern)
+  ItemId          int           [not null, ref: > Item.Id]
+  ItemCode        varchar(50)   [not null, note: 'Snapshot Item.Code lúc order']
+  ItemName        nvarchar(200) [not null, note: 'Snapshot Item.Name lúc order']
+
+  UomId           int           [not null, ref: > Uom.Id]
+  UomCode         varchar(20)   [not null, note: 'Snapshot Uom.Code lúc order']
+  UomName         nvarchar(50)  [not null, note: 'Snapshot Uom.Name lúc order']
+  Quantity        decimal(18,3) [not null, default: 1]
+  UnitPrice       decimal(18,2) [not null, note: 'Snapshot từ PriceEntry active lúc add (resolve qua fn_GetItemPrice)']
+  ChoicePricePerUnit    decimal(18,2)   [not null, default: 0, note: 'Σ CartItemDetail.ExtraPrice per unit (pre-VAT)']
+  VatPercent            decimal(5,2)    [not null, default: 0, note: 'Snapshot Item.VatPercent at add']
+  ServiceChargePercent  decimal(5,2)    [not null, default: 0, note: 'Snapshot Ticket.ServiceChargePercent']
+  ServiceChargeVatPercent decimal(5,2)  [not null, default: 0, note: 'Snapshot Ticket.ServiceChargeVatPercent']
+  LineSubtotal          decimal(18,2)   [not null, default: 0, note: 'Quantity × (UnitPrice + ChoicePricePerUnit), rounded']
+  ServiceChargeAmount   decimal(18,2)   [not null, default: 0, note: 'LineSubtotal × ServiceChargePercent / 100']
+  VatItemAmount         decimal(18,2)   [not null, default: 0, note: 'LineSubtotal × VatPercent / 100']
+  VatScAmount           decimal(18,2)   [not null, default: 0, note: 'ServiceChargeAmount × ServiceChargeVatPercent / 100']
+  VatAmount             decimal(18,2)   [not null, default: 0, note: 'VatItemAmount + VatScAmount']
+  LineTotal       decimal(18,2) [not null, default: 0, note: 'LineSubtotal + ServiceChargeAmount + VatAmount (all-in tạm tính)']
+
+  OriginalOrderItemId   bigint          [ref: > OrderItem.Id, note: 'Self-ref to original OrderItem this draft line refunds. NULL for normal lines.']
+  CancellationReasonId  int             [ref: > CancellationReason.Id, note: 'Required when this is a refund line — why the item is being returned.']
+  CancellationNote      nvarchar(300)
+
+  Notes           nvarchar(300)
+
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — QR shared cart sync (nhiều device cùng 1 ticket)']
+
+  indexes {
+    OrderId
+    ItemId
+  }
+
+  Note: '''
+    Cart line mutable trong DRAFT order. Glossary §4.3.
+
+    Snapshot (ItemCode, ItemName, UomCode, UomName, UnitPrice): bảo toàn
+    historical accuracy nếu Item/Uom bị rename hoặc đổi giá sau khi take
+    order. App-layer copy từ Item/Uom/PriceEntry lúc INSERT.
+
+    Với SET_MENU Item, row con trong CartItemDetail capture main component
+    nào giữ/skip và Choice Category modifier nào chọn.
+
+    Concurrency (QR cart shared nhiều device): last-write-wins theo
+    Glossary §QR module. Không có Version int — UpdatedAt chỉ phục vụ poll.
+
+    Khi parent Order transition DRAFT → SENT:
+      App tạo OrderItem row tương ứng từ mỗi CartItem, rồi delete CartItem
+      (cart clear) HOẶC giữ làm audit (Physical quyết định — khả năng cao
+      DELETE để table nhỏ).
+  '''
+}
+
+Table CartItemDetail {
+  Id                int           [pk, increment]
+  CartItemId        bigint        [not null, ref: > CartItem.Id]
+  ChoiceCategoryId  int           [ref: > ChoiceCategory.Id, note: 'ChoiceCategory mà option này thoả (cho MODIFIER pick). NULL cho MAIN_COMPONENT pick.']
+  ItemId            int           [not null, ref: > Item.Id, note: 'Item được chọn (modifier hoặc component — đều là Item)']
+  ItemName          nvarchar(200) [not null, note: 'Snapshot']
+  ComponentType     varchar(20)   [not null, note: 'MAIN_COMPONENT | MODIFIER. Khớp SetMenuDetail.DetailType.']
+  Quantity          decimal(18,3) [not null, default: 1]
+  ExtraPrice        decimal(18,2) [not null, default: 0, note: 'Snapshot từ Modifier.ExtraPrice lúc order. 0 cho MAIN_COMPONENT (theo BR-35).']
+  Notes             nvarchar(300)
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    CartItemId
+    (CartItemId, ComponentType) [name: 'IX_CartItemDetail_Item_Type']
+  }
+
+  Note: '''
+    Sub-detail capture pick của user trong 1 SET_MENU CartItem.
+    Glossary §3.7.3 (Main Component) + §3.7.4-5 (Choice Category + Modifier).
+
+    Với mỗi MAIN_COMPONENT định nghĩa trong SetMenuDetail của Item:
+      1 row ở đây nếu khách giữ (DEFAULT — main component thường
+      IsFixed=true hoặc default-kept).
+      Skip nếu khách bỏ (chỉ khi SetMenuDetail.IsFixed=false).
+
+    Với mỗi ChoiceCategory link vào SET_MENU:
+      1..N row ở đây, mỗi row 1 modifier được chọn (theo constraint
+      MinChoice / MaxChoice trên ChoiceCategory và MinPerModifier /
+      MaxPerModifier trên junction Modifier).
+
+    ExtraPrice snapshot đảm bảo historical accuracy.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// OrderItem — line in SENT order (kitchen-tracked)
+// ----------------------------------------------------------------------------
+
+Table OrderItem {
+ Id bigint [pk, increment]
+ OrderId bigint [not null, ref: > "Order".Id, note: 'Parent order — must be Status=SENT']
+ TicketId bigint [not null, ref: > Ticket.Id, note: 'DENORM from Order.TicketId — fast "all dishes of ticket X" query for KDS/POS']
+
+ // Item snapshot
+ ItemId int [not null, ref: > Item.Id]
+ ItemCode varchar(50) [not null]
+ ItemName nvarchar(200) [not null]
+
+ UomId int [not null, ref: > Uom.Id]
+ UomCode varchar(20) [not null, note: 'Snapshot Uom.Code tại SEND time']
+ UomName nvarchar(50) [not null, note: 'Snapshot Uom.Name tại SEND time']
+ Quantity decimal(18,3) [not null, default: 1, note: 'May be NEGATIVE for refund lines (damaged-dish pattern). When Quantity < 0, OriginalOrderItemId is required.']
+ UnitPrice decimal(18,2) [not null]
+ ChoicePricePerUnit decimal(18,2) [not null, default: 0, note: 'Σ OrderItemDetail.ExtraPrice per unit']
+ VatPercent decimal(5,2) [not null, default: 0]
+ ServiceChargePercent decimal(5,2) [not null, default: 0]
+ ServiceChargeVatPercent decimal(5,2) [not null, default: 0]
+ LineSubtotal decimal(22,2) [not null, default: 0, note: 'Quantity × (UnitPrice + ChoicePricePerUnit), rounded — gross line']
+ LineDiscountPercent decimal(9,6) [not null, default: 0]
+ LineDiscountAmount decimal(18,2) [not null, default: 0]
+ TicketDiscountPercent decimal(9,6) [not null, default: 0]
+ TicketDiscountAmount decimal(18,2) [not null, default: 0]
+ TotalDiscountAmount decimal(18,2) [not null, default: 0, note: 'LineDiscountAmount + TicketDiscountAmount (1-cấp: one is always 0)']
+ ServiceChargeAmount decimal(18,2) [not null, default: 0]
+ VatItemAmount decimal(18,2) [not null, default: 0]
+ VatScAmount decimal(18,2) [not null, default: 0]
+ VatAmount decimal(18,2) [not null, default: 0]
+ LineTotal decimal(18,2) [not null, default: 0, note: 'LineSubtotal − TotalDiscountAmount + ServiceChargeAmount + VatAmount']
+
+  // Kitchen routing — resolve lúc send từ Item.KitchenStationId
+  KitchenStationId        int           [ref: > KitchenStation.Id, note: 'Snapshot Item.KitchenStationId lúc SEND. NULL cho container SET_MENU hoặc item không qua bếp. Không auto-update nếu Item.KitchenStationId đổi sau.']
+
+  // Kitchen lifecycle
+  Status                  varchar(20)   [not null, default: 'PENDING', note: 'PENDING | PROCESSING | READY | DONE | CANCELLED (CHECK ck_order_item_status). CANCELLED CHỈ reach được từ PENDING (out-of-stock).']
+  SentAt                  datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Khi CartItem → OrderItem transition']
+  StartCookAt             datetime2(3)  [note: 'Set khi bếp bắt đầu nấu (PENDING → PROCESSING)']
+  ReadyAt                 datetime2(3)  [note: 'Set khi bếp xong (PROCESSING → READY)']
+  DoneAt                  datetime2(3)  [note: 'Set khi waiter mang ra bàn (READY → DONE)']
+
+  // Cancellation (chỉ out-of-stock — chỉ từ PENDING)
+  CancelledAt             datetime2(3)
+  CancellationReasonId    int           [ref: > CancellationReason.Id]
+  CancellationNote        nvarchar(500)
+  CancelledByStaffId      int           [ref: > StaffAccount.Id, note: 'Ai bấm cancel (order staff cho out-of-stock)']
+
+  // Refund / damaged-dish self-ref
+  OriginalOrderItemId     bigint        [ref: > OrderItem.Id, note: 'Self-ref. Set khi row này là refund line (Quantity<0) ref row positive-Quantity gốc. NULL cho row bình thường. App-enforce — DB không CHECK được cross-row logic.']
+
+  Notes                   nvarchar(500)
+
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — KDS status board refresh realtime']
+  Version                 int           [not null, default: 0, note: 'Optimistic concurrency — race KDS chef vs. waiter cancel']
+
+  indexes {
+    OrderId
+    TicketId
+    (KitchenStationId, Status, UpdatedAt) [name: 'IX_OrderItem_KDS', note: 'KDS query: món ở station X với status đổi sau T']
+    (TicketId, Status) [name: 'IX_OrderItem_Ticket_Status', note: 'POS Ticket Detail: tất cả món gom theo status']
+    Status
+    OriginalOrderItemId [name: 'IX_OrderItem_Original']
+  }
+
+  Note: '''
+    Sent line item với kitchen lifecycle. Glossary §4.4.
+
+    Status lifecycle:
+      PENDING → PROCESSING → READY → DONE   (happy path)
+      PENDING → CANCELLED                    (thường out-of-stock; order
+                                              staff cancel trước khi bếp
+                                              bắt đầu nấu)
+    Khi đã vào PROCESSING, món KHÔNG CANCEL được. Cho refund món hư
+    (broken, quality issue sau DONE): tạo OrderItem MỚI với Quantity ÂM,
+    OriginalOrderItemId trỏ về row DONE gốc. Row refund chạy lifecycle
+    riêng PENDING → ... → DONE (re-cook món thay, hoặc settle với line
+    tiền âm).
+
+    LATE state là DERIVED (compute lúc read): món PROCESSING có SentAt +
+    WaitingTime > now hiển thị "LATE" trên KDS UI. Không lưu.
+
+    KitchenStationId là SNAPSHOT — resolve từ Item.KitchenStationId lúc
+    send. Nếu admin sau đổi routing, OrderItem row in-flight vẫn giữ
+    station gốc.
+
+    Với SET_MENU, components lưu trong OrderItemDetail. Theo Glossary
+    §4.4, "main component và modifier mỗi cái có sub-lifecycle riêng" —
+    v1 capstone đơn giản: components share status parent OrderItem (không
+    track per-component status). Defer per-component sub-lifecycle v2
+    nếu KDS UX thật sự cần.
+  '''
+}
+
+Table OrderItemDetail {
+  Id                int           [pk, increment]
+  OrderItemId       bigint        [not null, ref: > OrderItem.Id]
+  ChoiceCategoryId  int           [ref: > ChoiceCategory.Id, note: 'NULL cho MAIN_COMPONENT']
+  ItemId            int           [not null, ref: > Item.Id]
+  ItemName          nvarchar(200) [not null]
+  ComponentType     varchar(20)   [not null, note: 'MAIN_COMPONENT | MODIFIER']
+  Quantity          decimal(18,3) [not null, default: 1]
+  ExtraPrice        decimal(18,2) [not null, default: 0]
+  KitchenStationId    int             [ref: > KitchenStation.Id, note: 'Snapshot of component Item.KitchenStationId at SEND time; NULL = not kitchen-routed']
+  Status              varchar(20)     [not null, default: 'PENDING', note: 'PENDING | PROCESSING | READY | DONE — per-component sub-lifecycle (Option B)']
+  StartCookAt         datetime2(3)
+  ReadyAt             datetime2(3)
+  DoneAt              datetime2(3)
+  Notes             nvarchar(300)
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt           datetime2(3)    [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    OrderItemId
+  }
+
+  Note: '''
+    Sub-detail của OrderItem cho SET_MENU breakdown. Mirror CartItemDetail
+    nhưng cho state SENT (immutable sau khi parent sent).
+
+    Khi Order DRAFT → SENT transition:
+      Với mỗi CartItem → OrderItem copy, đồng thời copy từng
+      CartItemDetail → OrderItemDetail.
+      Sau đó delete CartItemDetail + CartItem (cart clear).
+
+    Theo Glossary §4.4, v2 sau có thể thêm per-component sub-lifecycle
+    (StartCookAt, ReadyAt) cho KDS track chi tiết. v1: components share
+    lifecycle parent OrderItem.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// Ticket payment
+// ----------------------------------------------------------------------------
+
+Table TicketPaymentDetail {
+ Id bigint [pk, increment]
+ TicketId bigint [not null, ref: > Ticket.Id]
+ PaymentMethodId int [not null, ref: > PaymentMethod.Id]
+ Amount decimal(18,2) [not null, note: 'Positive paid amount. Σ of SUCCESS rows = Ticket.PaidAmount']
+ Status varchar(20) [not null, default: 'PENDING', note: 'PENDING | SUCCESS | CANCELLED | DELETED (CHECK ck_ticket_payment_detail_status). DELETED is soft delete for audit.']
+ ProcessedAt datetime2(3) [note: 'When status transitioned to a terminal state. NULL while PENDING.']
+ ProcessedByStaffId int [not null, ref: > StaffAccount.Id, note: 'Cashier who initiated the transaction']
+ TransactionRef varchar(100) [note: 'Vendor transaction id for QR/Card; NULL for Cash']
+ ExpiresAt datetime2(3) [note: 'TTL for pending QR codes. NULL for cash/non-expiring payments.']
+ PosTerminalId int [ref: > PosTerminal.Id]
+ ParentPaymentDetailId bigint [ref: > TicketPaymentDetail.Id, note: 'Self-ref for split/refund chains']
+ Notes nvarchar(500)
+
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+ UpdatedAt datetime2(3) [not null, default: `sysutcdatetime()`, note: 'Poll cursor — for async QR vendor callback updates']
+
+ indexes {
+ TicketId
+ (TicketId, Status) [name: 'IX_TicketPaymentDetail_Ticket_Status']
+ Status
+ (TicketId, TransactionRef) [unique, name: 'UX_TicketPaymentDetail_TxRef', note: 'Filtered: WHERE TransactionRef IS NOT NULL — dedup vendor callback retries']
+ }
+
+  Note: '''
+    1 payment event của Ticket. 1 Ticket có thể có nhiều TicketPaymentDetail
+    (vd 200k cash + 100k QR = trả 300k trong 2 transaction). Glossary §4.5.
+
+    Status flow:
+      PENDING → SUCCESS    (cashier confirm / vendor callback confirm)
+      PENDING → CANCELLED  (cashier cancel payment đang pending HOẶC vendor
+                            fail — failure map vào CANCELLED, không có
+                            state FAILED riêng)
+      SUCCESS → DELETED    (cashier delete payment record — SOFT delete:
+                            row giữ với Status=DELETED, không bao giờ
+                            physical DELETE, cho audit trail)
+
+    Ticket.PaidAmount = SUM(Amount) WHERE Status=SUCCESS AND TicketId.
+
+    Filtered unique (TicketId, TransactionRef) WHERE TransactionRef IS NOT NULL
+    chống duplicate khi vendor callback retry (network fail).
+    Cash payment (TransactionRef=NULL) exempt — nhiều cash row per ticket OK.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// TicketItemSum — pre-aggregated bill display
+// ----------------------------------------------------------------------------
+
+Table TicketItemSum {
+  Id                    bigint        [pk, increment]
+  TicketId              bigint        [not null, ref: > Ticket.Id]
+
+  // Item snapshot
+  ItemId                int           [not null, ref: > Item.Id]
+  ItemCode              varchar(50)   [not null]
+  ItemName              nvarchar(200) [not null]
+
+  UomId                 int           [not null, ref: > Uom.Id]
+  UomCode               varchar(20)   [not null, note: 'Snapshot Uom.Code lúc recompute']
+  UomName               nvarchar(50)  [not null, note: 'Snapshot Uom.Name lúc recompute']
+
+  // Pricing dimension — row merge IFF TẤT CẢ match trong 1 Ticket
+  UnitPrice             decimal(18,2) [not null]
+  LineDiscountPercent   decimal(5,2)  [not null, default: 0, note: 'Line-level discount % (bucket dimension)']
+  TicketDiscountPercent decimal(5,2)  [not null, default: 0, note: 'Ticket-level discount % (bucket dimension)']
+  ChoicePricePerUnit    decimal(18,2) [not null, default: 0, note: 'Tổng modifier ExtraPrice per unit (signature cho modifier bucket)']
+  VatPercent            decimal(5,2)  [not null, default: 0]
+  ServiceChargePercent  decimal(5,2)  [not null, default: 0]
+  ServiceChargeVatPercent decimal(5,2) [not null, default: 0]
+
+  // Aggregated quantity + amount
+  TotalQuantity         decimal(22,3) [not null, default: 0]
+  TotalLineSubtotal     decimal(22,2) [not null, default: 0, note: 'Σ OrderItem.LineSubtotal for this bucket']
+  TotalDiscount         decimal(22,2) [not null, default: 0, note: 'Σ OrderItem.TotalDiscountAmount for this bucket']
+  TotalServiceCharge    decimal(22,2) [not null, default: 0, note: 'Σ OrderItem.ServiceChargeAmount for this bucket']
+  TotalVat              decimal(22,2) [not null, default: 0]
+  TotalAmount           decimal(22,2) [not null, default: 0, note: 'Số tiền cuối cho bucket aggregate này']
+
+  // Tracking
+  MaxOrderItemId        bigint        [not null, note: 'OrderItem.Id mới nhất contribute — cho "cái gì đổi gần nhất" + JOIN back hiển thị modifier']
+  DisplayOrder          int           [not null, default: 0, note: 'Order render trên bill — populate từ rank MIN(OrderItem.SentAt) lúc recompute']
+
+  CreatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    TicketId
+    (TicketId, ItemId, UomId, UnitPrice, LineDiscountPercent, TicketDiscountPercent, ChoicePricePerUnit, VatPercent, ServiceChargePercent, ServiceChargeVatPercent) [unique, name: 'UX_TicketItemSum_Bucket']
+    (TicketId, DisplayOrder) [name: 'IX_TicketItemSum_Render']
+  }
+
+  Note: '''
+    Tổng hợp pre-aggregated OrderItem per Ticket. Source of truth cho
+    bill display, bill print, và VAT invoice line aggregation.
+
+    Tại sao tồn tại:
+      OrderItem cho cùng Item có thể có nhiều row (multi-round order;
+      vd khách order Phở Bò ở Order 1 lúc 12:00 và Order 2 lúc 12:30 →
+      2 row OrderItem). Bill display gom thành "Phở Bò × N" line để
+      khách đọc dễ.
+
+    Bucket definition:
+      Mỗi row = unique (Ticket × Item × Uom × UnitPrice × LineDiscountPercent
+                        × TicketDiscountPercent × ChoicePricePerUnit × VatPercent
+                        × ServiceChargePercent × ServiceChargeVatPercent)
+      Nhiều row OrderItem merge thành 1 row TicketItemSum IFF tất cả
+      dimension match. Nếu 2 Phở Bò có modifier khác nhau (ChoicePricePerUnit
+      khác) → 2 row TicketItemSum riêng.
+
+    ChoicePricePerUnit là "signature" của modifier — capture pricing
+    impact của modifier selection. Pick modifier khác nhưng cùng extra-price
+    total vẫn merge (chấp nhận được cho billing: khách thấy "Phở Bò × 2,
+    100k"; KDS detail với tên modifier track riêng trên OrderItem/OrderItemDetail).
+
+    Maintenance (app-layer service `TicketSumRecomputer`):
+      Trigger recompute (gọi TicketSumRecomputer.recompute):
+        - OrderItem INSERT / UPDATE / DELETE
+        - OrderItemDetail INSERT / DELETE
+        - Ticket.DiscountPolicyId đổi (redistribute line discount %)
+        - Ticket.ServiceChargePercent / VatPercent đổi (rare — lúc close)
+
+      Algorithm (idempotent — naive DELETE + INSERT cho capstone):
+        BEGIN TRAN
+          DELETE FROM TicketItemSum WHERE TicketId = @id
+          INSERT INTO TicketItemSum (...)
+            SELECT bucket_dimensions,
+                   SUM(quantity), MAX(OrderItemId),
+                   ROW_NUMBER() OVER (ORDER BY MIN(od.SentAt)) AS DisplayOrder,
+                   ...
+            FROM OrderItem od
+            LEFT JOIN OrderItemDetail odc ON odc.OrderItemId = od.Id
+            WHERE od.TicketId = @id AND od.Status != 'CANCELLED'
+            GROUP BY bucket_dimensions
+        COMMIT
+
+      Per ticket: <20 row OrderItem → recompute <1ms. OK cho v1.
+      Defer v2: incremental delta update nếu perf trở thành issue.
+
+    Consistency guarantee:
+      `TicketSumRecomputer` là WRITER DUY NHẤT. Repository pattern enforce
+      "mọi OrderItem / OrderItemDetail / Ticket pricing mutation
+      → call recompute(ticketId) trong cùng transaction".
+
+    AuditLog KHÔNG ghi cho TicketItemSum row (derived data; audit
+    source-of-truth là OrderItem + Ticket).
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// EInvoice — 1:1 specialization của Ticket (VAT invoice optional)
+// ----------------------------------------------------------------------------
+
+Table EInvoice {
+  TicketId                bigint        [pk, ref: > Ticket.Id, note: 'PK = FK đến Ticket. 1:1 — tồn tại row = khách request VAT invoice cho ticket này.']
+  CustomerName            nvarchar(200) [not null]
+  TaxCode                 varchar(20)   [note: 'Mã số thuế của khách (10 hoặc 13 ký tự)']
+  Address                 nvarchar(500)
+  Email                   varchar(200)
+
+  IssuedAt                datetime2(3)  [note: 'Khi invoice generate/print (nullable khi đang pending)']
+  ExternalInvoiceNumber   varchar(50)   [note: 'Tương lai: assign bởi integration VNPT/MISA/Viettel; NULL trong v1 (integration out of scope per Glossary §3.17)']
+
+  Notes                   nvarchar(500)
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  Note: '''
+    e-Invoice (Hoá đơn điện tử) request record. Glossary §3.17.
+    1:1 specialization — tồn tại row = Ticket có VAT invoice request.
+    PK = FK = TicketId.
+
+    Data capture cho integration VNPT/MISA/Viettel tương lai. v1 chỉ
+    store request field; integration thật out of scope.
+
+    Tách bảng riêng (không nullable cột trên Ticket) vì:
+      - 95% ticket không cần e-invoice → giữ Ticket table sạch
+      - Integration tương lai có thể thêm nhiều field (vendor ref,
+        signature code, status sync) — isolate ở đây tốt hơn
+  '''
+}
+// ============================================================================
+
+// ============================================================================
+// AREA F — RESERVATION
+// ============================================================================
+// Map từ Conceptual ERD §2.1.F. 2 bảng: Reservation + ReservationTable
+// (junction multi-table). Dùng lookup CancellationReason từ Area E.
+//
+// Hold mechanism: KHÔNG tạo placeholder ticket, KHÔNG lock bàn. Hold DERIVED
+// lúc read từ `[target − pre_buffer, target + grace_period]` (buffer trong
+// Reservation Config, không phải schema này). NON-BLOCKING: walk-in trên bàn
+// đang held vẫn cho phép (chỉ cảnh báo). Glossary §4.8 + BR-R2/R3.
+//
+// HOLDING/PENDING/EXPIRED là phase COMPUTED (không lưu) cho UI. Floor Plan +
+// projection derive từ ReservationTable + Reservation lúc render.
+//
+// NOT_ARRIVED: no-show set LAZILY khi đọc list (BOOKED quá grace → NOT_ARRIVED
+// + AuditLog). Không cron. Multi-table: 1 reservation book N bàn (junction);
+// seat mở 1 Ticket/bàn thực tế, link qua Ticket.ReservationId.
+//
+// Số entity     : 1 strong (Reservation) + 1 junction (ReservationTable)
+// ============================================================================
+
+Table Reservation {
+  Id                      bigint        [pk, increment]
+  Code                    varchar(30)   [not null, unique, note: 'Business code do Owner đặt hoặc auto-gen: vd "R-2026-001"']
+
+  CounterId               int           [not null, ref: > Counter.Id, note: 'Denormalized owning counter — mọi bàn book cùng counter. Bàn book ở junction ReservationTable (multi-table).']
+
+  // Thông tin khách (anonymous — không có Customer master theo Glossary §9)
+  CustomerName            nvarchar(200) [not null]
+  CustomerPhone           varchar(20)   [not null, note: 'Plain text — không có customer DB để lookup']
+  GuestCount              smallint      [not null, default: 1]
+  Note                    nvarchar(500) [note: 'Context optional: "birthday, cần ghế cao", "ăn chay", ...']
+
+  TargetTime              datetime2(3)  [not null, note: 'Khi khách dự kiến đến. Hold window = [TargetTime − pre_buffer, TargetTime + grace_period] từ settings Reservation Config.']
+
+  // Lifecycle
+  Status                  varchar(20)   [not null, default: 'BOOKED', note: 'BOOKED | ARRIVED | CANCELLED | NOT_ARRIVED (CHECK ck_reservation_status). NOT_ARRIVED set LAZILY khi đọc list (no-show, không cron).']
+  ArrivedAt               datetime2(3)  [note: 'Set khi khách đến và ticket mở (BOOKED → ARRIVED)']
+  CancelledAt             datetime2(3)
+  CancellationReasonId    int           [ref: > CancellationReason.Id, note: 'Bắt buộc khi CancelledAt set. BR-CR1: mọi CANCELLED transition đều cần reason.']
+  CancellationNote        nvarchar(500)
+
+  Version                 int           [not null, default: 0, note: 'Optimistic concurrency token (Seat/Cancel). 1 reservation → N ticket, link qua Ticket.ReservationId.']
+
+  CreatedByStaffId        int           [not null, ref: > StaffAccount.Id, note: 'Staff nhận booking call']
+
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor — list Reservation + Floor Plan projection refresh']
+
+  indexes {
+    (CounterId, Status, TargetTime) [name: 'IX_Reservation_CounterStatusTarget', note: 'List reservation theo quầy/ngày + BR-R1 overlap check']
+    UpdatedAt [name: 'IX_Reservation_UpdatedAt', note: 'Poll cursor']
+    CreatedByStaffId
+    CustomerPhone [name: 'IX_Reservation_Phone', note: 'Lookup khách quen theo phone']
+  }
+
+  Note: '''
+    Record booking qua điện thoại. Glossary §4.8.
+
+    Customer anonymity: theo Glossary §9, RPOM không có Customer master.
+    Customer info lưu plain text trên mỗi Reservation (và lại trên EInvoice
+    nếu VAT request). Lookup khách quen bằng string match phone.
+
+    Status state machine:
+      BOOKED → ARRIVED     (khách đến; cashier mở Ticket; Ticket.ReservationId set)
+      BOOKED → CANCELLED   (khách/staff cancel HOẶC khách không đến —
+                            cashier cancel manually với reason "không đến";
+                            reason bắt buộc theo BR-CR1)
+
+    ARRIVED và CANCELLED là terminal. Sau khi finalize, status không đổi.
+    (Re-book cùng khách = Reservation row mới.)
+
+    Hold derivation (KHÔNG lưu state "HOLDING"):
+      table_is_held(T, now) :=
+        EXISTS (Reservation
+                WHERE TableId = T
+                  AND Status = 'BOOKED'
+                  AND now ∈ [TargetTime − pre_buffer, TargetTime + grace_period])
+      Pre/grace buffer từ Reservation Config (Singleton settings, không
+      phải schema này). Default pre=30min, grace=30min per Glossary §3.18.
+
+    BR-R1 overlap check: app reject tạo BOOKED reservation mới mà hold
+    window overlap với BOOKED reservation hiện có trên cùng bàn.
+
+    BR-R2: walk-in ticket trên bàn có reservation sắp tới được allow nhưng
+    app show confirmation warning.
+
+    BR-R8 (thay BR-R4): no-show set LAZILY — khi đọc list, BOOKED có
+    now > target+grace được flip sang NOT_ARRIVED (+ AuditLog). Không cron.
+    NOT_ARRIVED không seat được (xử như vãng lai).
+
+    BR-R5 (multi-table seat): khách đến → cashier chọn bàn thực tế (auto-tick
+    bàn đã đặt, đổi/thêm/bớt được), mỗi bàn mở 1 Ticket độc lập, set
+    Ticket.ReservationId, Status='ARRIVED', ArrivedAt=now, bàn → Occupied.
+    Create/Cancel KHÔNG lock bàn; chỉ Seat mới acquire table lock (BR-CR1).
+
+    BR-R6: mọi bàn trong 1 reservation phải cùng Counter.
+    BR-R9: min-advance — target_time ≥ now + reservation.min_advance_minutes
+    (default 120) else Reservation.TooSoon; cũng chặn quá khứ.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// ReservationTable — junction: bàn đã đặt của 1 reservation (many-to-many)
+// Booking intent: nguồn cho BR-R1 overlap, floor-plan projection, hold badge.
+// ----------------------------------------------------------------------------
+Table ReservationTable {
+  ReservationId           bigint        [not null, ref: > Reservation.Id, note: 'FK Reservation (cascade delete)']
+  TableId                 int           [not null, ref: > "Table".Id, note: 'Bàn được book (Area B)']
+  CreatedAt               datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (ReservationId, TableId) [pk]
+    TableId [name: 'IX_ReservationTable_TableId']
+  }
+}
+
+// ============================================================================
+// AREA H — INVENTORY & RECIPE
+// ============================================================================
+// Map từ Conceptual ERD §2.1.H (ItemUomConversion, BomLine, ItemStock,
+// StockMovement). Glossary §3.26-3.29.
+//
+// Quyết định thiết kế:
+//   - UoM conversion per-item (KHÔNG global) — cùng đơn vị "chai" mang
+//     volume khác nhau cho từng product (Glossary §3.26)
+//   - BOM là self-ref Item↔Item qua BomLine; constraint cờ sellable
+//     và material là app-enforce (DB không check cross-row được)
+//   - ItemStock 1:0..1 với Item — chỉ item stockable có row
+//     (Item.IsStockable = true), update transactional cùng mỗi
+//     StockMovement insert
+//   - StockMovement là append-only ledger — source of truth cho inventory
+//     history; ItemStock.CurrentQty = balance_after của row mới nhất
+//   - 5 movement type: STOCK_IN, ADJUST_IN, ADJUST_OUT, DEDUCT, RETURN_IN (auto
+//     từ OrderItem PROCESSING transition)
+//   - No reversal: DEDUCT giữ kể cả khi món sau bị cancel (Glossary §3.29)
+//
+// Số entity     : 4 tables (2 associative + 1 strong + 1 ledger)
+// Polling       : ItemStock có UpdatedAt poll cursor cho stock dashboard
+//                 + AI low-stock alert trigger (Area I)
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Associative entities (per-item config)
+// ----------------------------------------------------------------------------
+
+Table ItemUomConversion {
+  Id              int           [pk, increment]
+  ItemId          int           [not null, ref: > Item.Id, note: 'Item sở hữu — conversion chỉ scope vào ITEM NÀY']
+  UomId           int           [not null, ref: > Uom.Id, note: 'Đơn vị thay thế (vd gam, bao, ml, thùng) — khác Item.BaseUomId']
+  FactorToBase    decimal(18,8) [not null, note: '1 [Uom] = FactorToBase × Item.BaseUomId. vd Bò (base=kg): UomId=gam → 0.001; UomId=bao → 25']
+  IsActive        boolean       [not null, default: true]
+  CreatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (ItemId, UomId) [unique, name: 'UX_ItemUomConversion']
+    ItemId
+  }
+
+  Note: '''
+    Bảng conversion đơn vị thay thế per-item. Glossary §3.26.
+
+    Mỗi row: "với Item X, 1 đơn vị Uom U = FactorToBase × baseUom".
+    Base unit (Item.BaseUomId) KHÔNG có trong bảng này — implicit factor 1.
+
+    Ví dụ:
+      Item Bò (BaseUomId = kg):
+        (ItemId=Bo, UomId=gam, FactorToBase=0.001)   → 1g = 0.001 kg
+        (ItemId=Bo, UomId=bao, FactorToBase=25)      → 1 bao = 25 kg
+      Item Nước mắm (BaseUomId = chai 750ml):
+        (ItemId=NM, UomId=ml,    FactorToBase=0.001333)
+        (ItemId=NM, UomId=thùng, FactorToBase=12)
+
+    Tại sao per-item (không global): "chai" = 750ml cho nước mắm nhưng
+    330ml cho bia; "bao" có thể 25kg gạo hoặc 50kg cát. Factor conversion
+    phụ thuộc Item cụ thể.
+
+    Tất cả BOM recipe + stock movement normalize về base nội bộ qua bảng
+    này. App code: qtyInBase = userQty × FactorToBase cho input.
+  '''
+}
+
+Table BomLine {
+  Id                int           [pk, increment]
+  SellableItemId    int           [not null, ref: > Item.Id, note: 'Item có HasRecipe=true tiêu thụ material này khi bán']
+  MaterialItemId    int           [not null, ref: > Item.Id, note: 'Item có IsStockable=true bị deduct khi SellableItem được processed']
+  Quantity          decimal(18,5) [not null, note: 'Số lượng MaterialItem tiêu thụ cho 1 đơn vị SellableItem (theo UomId bên dưới)']
+  UomId             int           [not null, ref: > Uom.Id, note: 'Unit cho Quantity — phải là MaterialItem.BaseUomId HOẶC có row trong ItemUomConversion của MaterialItem']
+  IsActive          boolean       [not null, default: true]
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    SellableItemId
+    MaterialItemId
+    (SellableItemId, MaterialItemId) [unique, name: 'UX_BomLine_Recipe', note: '1 row per nguyên liệu per recipe']
+  }
+
+  Note: '''
+    Line công thức chế biến. Glossary §3.27.
+
+    Junction self-ref Item ↔ Item — định nghĩa "để làm 1 SellableItem,
+    tiêu thụ Quantity của MaterialItem".
+
+    Constraint (app-enforce — DB không validate cross-row flag được):
+      - SellableItem phải có HasRecipe = true (thường IsStockable=false
+        vì nấu on-demand)
+      - MaterialItem phải có IsStockable = true
+      - SellableItemId != MaterialItemId (không self-loop)
+      - Không có recipe cycle — A tiêu thụ B, B không nên transitively
+        tiêu thụ A (hiếm; app validate BOM graph lúc save)
+      - UomId hợp lệ: HOẶC MaterialItem.BaseUomId, HOẶC tồn tại trong
+        ItemUomConversion row của MaterialItem
+      - 1 row per (SellableItem, MaterialItem) combo — UNIQUE.
+        Để dùng 2 đơn vị khác (vd 100g + 50ml cùng material), merge về
+        1 đơn vị lúc save.
+
+    DEDUCT mechanic (Area E OrderItem PROCESSING transition):
+      Khi OrderItem transition PENDING → PROCESSING cho 1 SellableItem:
+        FOR EACH BomLine WHERE SellableItemId = OrderItem.ItemId:
+          materialQtyInBase = BomLine.Quantity × OrderItem.Quantity
+                              × FactorToBase(BomLine.UomId, MaterialItem)
+          INSERT StockMovement (
+            ItemId = MaterialItemId,
+            MovementType = DEDUCT,
+            QtyInBase = -materialQtyInBase,
+            ReferenceType = ORDER_DISH,
+            ReferenceId = OrderItem.Id,
+            ...
+          )
+          UPDATE ItemStock SET CurrentQty -= materialQtyInBase
+            WHERE ItemId = MaterialItemId
+        END
+      Cùng 1 transaction.
+
+    Recipe SET_MENU: Item SET_MENU KHÔNG có BomLine của riêng nó.
+    Khi OrderItem cho SET_MENU PROCESSING, system iterate qua OrderItemDetail
+    row (mỗi cái là 1 Item đơn) và apply BOM riêng của từng cái.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// ItemStock — materialized current quantity (1:0..1 với Item)
+// ----------------------------------------------------------------------------
+
+Table ItemStock {
+  ItemId            int           [pk, ref: > Item.Id, note: 'PK = FK. 1:0..1 — chỉ Item có IsStockable=true mới có row.']
+  CurrentQty        decimal(22,5) [not null, default: 0, note: 'Tồn hiện tại theo Item.BaseUomId. Luôn = balance_after của StockMovement mới nhất.']
+  ReservedQty       decimal(22,5) [not null, default: 0, note: '(v1 optional, có thể giữ 0) Reserved cho order đã sent nhưng chưa nấu. Available = CurrentQty - ReservedQty.']
+  LastMovementAt    datetime2(3)  [note: 'Snapshot của StockMovement.CreatedAt mới nhất — cho alert "stale stock" trên dashboard']
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`, note: 'Poll cursor cho stock dashboard + AI low-stock alert (Area I)']
+
+  indexes {
+    UpdatedAt [name: 'IX_ItemStock_Updated', note: 'Poll: SELECT * WHERE UpdatedAt > @since']
+    CurrentQty [name: 'IX_ItemStock_Qty', note: 'Query low-stock alert: SELECT * WHERE CurrentQty <= Item.LowStockThreshold']
+  }
+
+  Note: '''
+    "Current stock" materialized per stockable Item. Glossary §3.28.
+
+    PK = FK = ItemId. 1:0..1 với Item (chỉ Item IsStockable=true có row).
+    Khi Owner lần đầu toggle Item.IsStockable=true, app INSERT 1
+    ItemStock row với CurrentQty=0.
+
+    Source of truth = StockMovement ledger. ItemStock là cache FAST-READ:
+      ItemStock.CurrentQty = StockMovement.BalanceAfter where row.id = MAX
+    Mỗi StockMovement INSERT cũng UPDATE ItemStock trong cùng transaction
+    qua `StockMovementService.create()` (app-layer guarantee).
+
+    Read stock hiện tại: 1 query trên ItemStock.
+    Audit stock history: query StockMovement WHERE ItemId.
+
+    Trigger low-stock alert: AI Operations Assistant (Area I) cron query:
+      SELECT i.* FROM ItemStock s
+      JOIN Item i ON i.Id = s.ItemId
+      WHERE i.LowStockThreshold IS NOT NULL
+        AND s.CurrentQty <= i.LowStockThreshold
+
+    KHÔNG có CreatedAt: row tạo lazily khi Item.IsStockable lần đầu set true;
+    UpdatedAt track mọi lần CurrentQty đổi cho poll cursor.
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// StockMovement — append-only ledger
+// ----------------------------------------------------------------------------
+
+Table StockMovement {
+  Id                bigint        [pk, increment]
+  ItemId            int           [not null, ref: > Item.Id, note: 'Item stockable đang được di chuyển (Item.IsStockable phải true)']
+  MovementType      varchar(20)   [not null, note: 'STOCK_IN | ADJUST_IN | ADJUST_OUT | DEDUCT | RETURN_IN']
+  QtyInBase         decimal(22,5) [not null, note: 'SIGNED theo Item.BaseUomId. Dương cho STOCK_IN/ADJUST_IN; âm cho ADJUST_OUT/DEDUCT.']
+  BalanceAfter      decimal(22,5) [not null, note: 'Snapshot của ItemStock.CurrentQty sau khi row này apply. Audit immutable.']
+
+  ReferenceType     varchar(20)   [note: 'ORDER_DISH (cho DEDUCT) | MANUAL (cho STOCK_IN/ADJUST_*) | NULL']
+  ReferenceId       bigint        [note: 'OrderItem.Id khi ReferenceType=ORDER_DISH; NULL ngoài ra. KHÔNG FK (polymorphic).']
+
+  Reason            nvarchar(500) [note: 'Bắt buộc cho ADJUST_IN / ADJUST_OUT; optional cho STOCK_IN; auto-fill cho DEDUCT (vd "DEDUCT from OrderItem #123")']
+  CreatedByStaffId  int           [not null, ref: > StaffAccount.Id]
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+
+  indexes {
+    (ItemId, CreatedAt) [name: 'IX_StockMovement_Item_Time', note: 'Query history stock của Item (phổ biến nhất)']
+    (ReferenceType, ReferenceId) [name: 'IX_StockMovement_Ref', note: 'Reverse lookup: "OrderItem X deduct stock gì"']
+    CreatedAt [name: 'IX_StockMovement_Time', note: 'Time-range scan']
+    MovementType
+  }
+
+  Note: '''
+    Inventory ledger append-only. Glossary §3.29. Source of truth cho
+    mọi stock change.
+
+    Append-only contract: row chỉ INSERT, không bao giờ UPDATE hoặc DELETE.
+    Cùng với ItemStock (materialized current), cung cấp:
+      - Fast current stock read (ItemStock)
+      - Full audit history (StockMovement)
+
+    MovementType:
+      STOCK_IN    (+) Owner nhập kho mới (FE-83, OWN-09)
+      ADJUST_IN   (+) Owner điều chỉnh tăng (kiểm kê thấy thêm, hoàn lại)
+      ADJUST_OUT  (-) Owner ghi hao hụt / hư hỏng / đổ bể / kiểm kê hụt
+      DEDUCT      (-) System auto: OrderItem PENDING → PROCESSING trigger
+                      deduct nguyên liệu qua Item BomLine
+      RETURN_IN   (+) System auto: hoàn kho khi xử lý dòng trả hàng
+                      (process-return)
+
+    Sign convention: QtyInBase SIGNED. App validate sign khớp direction
+    của MovementType. BalanceAfter = previous balance + QtyInBase.
+
+    DEDUCT no-reversal rule (Glossary §3.29):
+      Khi món đã vào PROCESSING (bếp đang nấu), nguyên liệu coi như đã
+      tiêu thụ. Nếu OrderItem sau bị cancel, row DEDUCT vẫn giữ. Manager
+      có thể post 1 ADJUST_IN compensating nếu phù hợp, nhưng DEDUCT
+      gốc immutable history.
+
+    ReferenceType + ReferenceId (polymorphic, KHÔNG FK):
+      Cho DEDUCT: ReferenceType=ORDER_DISH, ReferenceId=OrderItem.Id
+        → enable reverse query "Order #5 tiêu thụ stock gì"
+      Cho STOCK_IN / ADJUST_*: ReferenceType=MANUAL, ReferenceId=NULL
+        → Reason human-readable giải thích movement manual
+
+    Maintenance (app-layer `StockMovementService.create()`):
+      BEGIN TRAN
+        -- 1. Validate Item.IsStockable = true
+        -- 2. Read ItemStock.CurrentQty (lock row FOR UPDATE)
+        -- 3. Compute newBalance = currentQty + qtyInBase
+        -- 4. (Optional v1 check: reject nếu newBalance < 0 cho OUT/DEDUCT)
+        -- 5. INSERT StockMovement (BalanceAfter = newBalance, ...)
+        -- 6. UPDATE ItemStock SET CurrentQty = newBalance,
+                                   LastMovementAt = movement.CreatedAt,
+                                   UpdatedAt = sysutcdatetime()
+                                   WHERE ItemId = @itemId
+      COMMIT
+
+    Service là WRITER DUY NHẤT đến ItemStock + StockMovement. Cấm DML
+    trực tiếp lên 2 bảng — sẽ corrupt balance chain.
+  '''
+}
+
+// ============================================================================
+// AREA I — AI OPERATIONS ASSISTANT
+// ============================================================================
+// Map từ Conceptual ERD §2.1.I (AiConversation, AiMessage, AiNotification)
+// + bao gồm sub-detail / cross-cutting:
+// - AiToolCallLog (sub-detail của AiMessage)
+// - RagDocumentChunk (hạ tầng RAG dùng chung)
+//
+// Spec đầy đủ v1: RPOM_AI_Operations_Assistant_V1.md
+//
+// Lựa chọn thiết kế:
+// - AiConversation: 1 session cho mỗi cửa sổ chat của Manager/Owner.
+//   Có lifecycle (ACTIVE → ENDED khi user đóng hoặc idle 30 phút).
+// - AiMessage: weak entity của Conversation. Role discriminator
+//   (USER | ASSISTANT | TOOL_CALL | SYSTEM); message ASSISTANT có thể
+//   có AiToolCallLog con đi kèm.
+// - AiNotification: tách khỏi Conversation — push chủ động do cron sinh
+//   (cảnh báo hết hàng / tổng kết cuối ngày). Có lifecycle riêng
+//   (UNREAD → READ → DISMISSED).
+// - RagDocumentChunk: nội dung đã index polymorphic phục vụ retrieval-
+//   augmented generation trên Glossary / BR / Process Playbook.
+//   Lưu vector embedding (pgvector cho Postgres).
+//
+// Lưu trữ: bảng AI sẽ phình theo thời gian — v2 sẽ partition theo tháng.
+// Ngoài phạm vi capstone v1.
+//
+// Số entity   : 3 strong (Conversation, Notification, RagDocumentChunk)
+//               + 2 sub-detail/weak (AiMessage, AiToolCallLog)
+//               = 5 bảng
+// Realtime UI : Notification poll bởi inbox người nhận
+//               Message của Conversation dùng SSE/poll để stream AI response
+// ============================================================================
+
+Table AiConversation {
+ Id bigint [pk, increment]
+ OwnerStaffId int [not null, ref: > StaffAccount.Id, note: 'Manager hoặc Owner đã mở chat. Conversation là private của user này.']
+ Title nvarchar(200) [note: 'Auto-generate từ message USER đầu tiên (vd "Doanh thu tuần này so với tuần trước"); hoặc user tự đặt lại tên']
+ Status varchar(20) [not null, default: 'ACTIVE', note: 'ACTIVE | ENDED. ENDED khi user đóng cửa sổ hoặc idle 30 phút.']
+ StartedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+ EndedAt datetime2(3) [note: 'NULL khi đang ACTIVE']
+ MessageCount int [not null, default: 0, note: 'Đếm denormalized số AiMessage — phục vụ preview inbox "5 messages"']
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+ UpdatedAt datetime2(3) [not null, default: `sysutcdatetime()`, note: 'Poll cursor — refresh inbox user; bump mỗi lần có AiMessage mới']
+
+ indexes {
+ OwnerStaffId
+ (OwnerStaffId, UpdatedAt) [name: 'IX_AiConversation_Owner_Updated', note: 'Inbox user: list conversation của tôi sort theo hoạt động gần nhất']
+ Status
+ }
+
+ Note: '''
+ Session chat giữa Manager/Owner và AI Operations Assistant.
+ Glossary §I (module AI Operations Assistant).
+
+ Lifecycle:
+   ACTIVE → ENDED (khi user đóng chat, chuyển conversation khác,
+                   hoặc idle timeout 30 phút)
+   ENDED là terminal — conversation lịch sử vẫn đọc được nhưng
+   không append message mới được nữa (UI archive các conversation đã ENDED).
+
+ Privacy: mỗi Conversation là private của OwnerStaffId — không share
+ ở v1 (defer team workspace cho v2).
+
+ UpdatedAt bump mỗi lần có AiMessage mới (qua service layer) để inbox
+ sort-by-recent chạy được mà không cần GROUP BY.
+ '''
+}
+
+Table AiMessage {
+ Id bigint [pk, increment]
+ ConversationId bigint [not null, ref: > AiConversation.Id, note: 'Conversation cha — weak entity. Cascade delete cùng với conversation.']
+ Role varchar(20) [not null, note: 'USER | ASSISTANT | TOOL_CALL | SYSTEM']
+ Content nvarchar(max) [not null, note: 'Nội dung message. USER/ASSISTANT/SYSTEM: text. TOOL_CALL: JSON input/output của tool.']
+ SequenceNumber int [not null, note: 'Thứ tự trong conversation (1, 2, 3, ...). Ổn định; không chèn thêm vào giữa.']
+ TokenCount int [note: 'Snapshot token count của LLM — phục vụ cost tracking + quản lý context window']
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+
+ indexes {
+ (ConversationId, SequenceNumber) [unique, name: 'UX_AiMessage_ConvSeq']
+ ConversationId
+ }
+
+ Note: '''
+ Một message trong AiConversation. Weak entity (identifying relationship
+ với AiConversation — message không tồn tại được nếu thiếu parent).
+
+ Giá trị Role:
+   USER       — message do user gõ
+   ASSISTANT  — text AI trả lời (có thể có AiToolCallLog con thể hiện
+                các tool call AI đã gọi để sinh response này)
+   TOOL_CALL  — record của lần gọi tool (input/output JSON nằm trong Content;
+                thường ẩn ở UI, chỉ hiện ở debug mode)
+   SYSTEM     — system prompt + context injection (ẩn ở UI)
+
+ Append-only theo service contract (không có edit history). User có thể
+ DELETE từng message (hiếm) — ưu tiên soft delete.
+
+ Content nvarchar(max) — nội dung chat có thể dài, nhất là JSON tool call.
+
+ TokenCount — app populate từ response của LLM API. Dùng để đo cost
+ (RPOM_AI_Operations_Assistant_V1.md §5 nhắc budget ~$50/tháng).
+
+ Không có CreatedByStaffId — actor suy ra từ Conversation.OwnerStaffId
+ với message USER, "system" với các message còn lại.
+ '''
+}
+
+Table AiToolCallLog {
+ Id bigint [pk, increment]
+ MessageId bigint [not null, ref: > AiMessage.Id, note: 'Message ASSISTANT cha đã issue tool call này']
+ ToolName varchar(100) [not null, note: 'getSalesByPeriod | getStockLevel | predictStockoutTime | ... (10 tool ở v1, theo Spec §5)']
+ InputJson nvarchar(max) [not null, note: 'Tham số input của tool dưới dạng JSON: {fromDate: ..., toDate: ..., ...}']
+ OutputJson nvarchar(max) [note: 'Output của tool dưới dạng JSON. NULL nếu tool bị lỗi.']
+ Status varchar(20) [not null, default: 'SUCCESS', note: 'SUCCESS | ERROR | TIMEOUT | REJECTED_PERMISSION']
+ ErrorMessage nvarchar(500) [note: 'Khi Status != SUCCESS']
+ LatencyMs int [note: 'Thời gian execute (ms) — phục vụ performance monitoring']
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+
+ indexes {
+ MessageId
+ (ToolName, CreatedAt) [name: 'IX_AiToolCallLog_Tool_Time', note: 'Eval / metrics: tần suất sử dụng + latency theo từng tool']
+ Status [name: 'IX_AiToolCallLog_Status']
+ }
+
+ Note: '''
+ Audit trace cho các lần gọi tool trong một message ASSISTANT.
+ Sub-detail của AiMessage. 1 message ASSISTANT có 0..N tool call.
+
+ Vì sao tách khỏi AiMessage.Content:
+   - Structured: mỗi row = 1 tool call với input/output rõ ràng
+   - Index được cho metrics (tool nào dùng nhiều, latency bao nhiêu)
+   - Permission audit: row REJECTED_PERMISSION thể hiện AI đã thử
+     truy cập gì mà không có quyền (debug RBAC tốt hơn)
+
+ Tool layer (RPOM_AI_Operations_Assistant_V1.md §5):
+   Whitelist ~10 tool read-only. Mỗi tool enforce permission của user
+   gọi (Conversation.OwnerStaffId) qua StaffAccountPermission.
+
+ Workflow Status (do tool layer set):
+   SUCCESS              — đã trả output
+   ERROR                — exception, xem ErrorMessage
+   TIMEOUT              — tool quá timeout (vd 5s)
+   REJECTED_PERMISSION  — user không có quyền dùng tool này
+
+ LatencyMs dùng cho §10 evaluation metrics + benchmark Spike Plan.
+ '''
+}
+
+Table AiNotification {
+ Id bigint [pk, increment]
+ RecipientStaffId int [not null, ref: > StaffAccount.Id, note: 'Manager/Owner nhận notification']
+ Type varchar(30) [not null, note: 'LOW_STOCK | EOD_SUMMARY (v1); tương lai: ANOMALY_ALERT, FORECAST, ...']
+ Title nvarchar(200) [not null, note: 'Tiêu đề hiển thị: "Cảnh báo hết hàng: Bò viên" / "Tổng kết ngày 2026-05-31"']
+ Body nvarchar(max) [not null, note: 'Nội dung AI sinh đầy đủ + khuyến nghị hành động']
+
+ // Tham chiếu scope (optional) — polymorphic, KHÔNG có FK
+ RefItemId int [note: 'Với LOW_STOCK: Item đang nguy cơ hết. NULL nếu không liên quan.']
+ RefCounterId int [note: 'Với EOD_SUMMARY scope theo Counter cụ thể. NULL = tất cả counter.']
+
+ Status varchar(20) [not null, default: 'UNREAD', note: 'UNREAD | READ | DISMISSED | ARCHIVED']
+ ReadAt datetime2(3)
+ DismissedAt datetime2(3)
+ TriggeredByCronAt datetime2(3) [not null, note: 'Thời điểm cron sinh notification này chạy']
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+ UpdatedAt datetime2(3) [not null, default: `sysutcdatetime()`, note: 'Poll cursor — refresh inbox notification + badge count']
+
+ indexes {
+ (RecipientStaffId, Status, UpdatedAt) [name: 'IX_AiNotification_Recipient_Status', note: 'Inbox user: unread lên đầu, mới nhất trước']
+ (Type, CreatedAt) [name: 'IX_AiNotification_Type_Time']
+ RefItemId [name: 'IX_AiNotification_RefItem', note: 'Dedup cảnh báo hết hàng theo từng item trong khoảng window']
+ }
+
+ Note: '''
+ Notification chủ động do cron sinh từ AI Operations Assistant.
+ Tách khỏi AiConversation — push notification không phải chat message.
+
+ Cron trigger ở v1:
+   LOW_STOCK    30 phút/lần trong giờ hoạt động; query ItemStock
+                WHERE CurrentQty <= Item.LowStockThreshold; dedup
+                so với notification UNREAD cùng RefItemId trong
+                N giờ gần nhất (vd 2h)
+   EOD_SUMMARY  18:00 mỗi ngày; sinh text tổng kết:
+                  - Doanh thu hôm nay (Σ Ticket.TotalAmount)
+                  - Top bán chạy (aggregation TicketItemSum)
+                  - Bất thường (item lệch xa so với trung bình)
+                  - Dự báo cho ngày mai (heuristic đơn giản)
+
+ Tham chiếu polymorphic (RefItemId, RefCounterId):
+   Không enforce FK — tham chiếu là optional và có thể trỏ tới row
+   đã soft-delete (vd LOW_STOCK trỏ tới Item mà Owner sau đó tắt;
+   notification vẫn đọc được trong archive).
+
+ Lifecycle:
+   UNREAD → READ      (user mở; set ReadAt)
+   READ   → DISMISSED (user click dismiss; set DismissedAt)
+   Any    → ARCHIVED  (cron archive sau 30 ngày; UI ẩn khỏi inbox)
+
+ Body là narrative AI sinh — recommendation tiếng Việt nguyên câu.
+ Có thể chứa markdown để nhấn mạnh (UI render).
+ '''
+}
+
+Table RagDocumentChunk {
+ Id bigint [pk, increment]
+ SourceType varchar(30) [not null, note: 'GLOSSARY | BUSINESS_RULE | PROCESS_PLAYBOOK | AI_SPEC — có thể mở rộng']
+ SourceRef varchar(200) [not null, note: 'Pointer dạng human-readable: "Glossary §3.10", "BR-INV5", "Process Playbook E.4 step 3"']
+ ChunkText nvarchar(max) [not null, note: 'Nội dung chunk thực sự được nhét vào context của LLM']
+ ChunkOrder int [not null, default: 0, note: 'Vị trí trong doc gốc — phục vụ sort các chunk liên quan']
+
+ Embedding varbinary(max) [note: 'Vector embedding (thường 1536-dim float32 từ text-embedding-3-small hoặc tương tự). Postgres dùng pgvector.']
+ EmbeddingModel varchar(50) [note: 'Model dùng để compute embedding (vd "text-embedding-3-small") — phục vụ phát hiện re-index khi đổi model']
+
+ TokenCount int [note: 'Token count của ChunkText — phục vụ planning context budget']
+
+ IsActive boolean [not null, default: true]
+ IndexedAt datetime2(3) [not null, default: `sysutcdatetime()`, note: 'Lần cuối chunk này được embed']
+ CreatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+ UpdatedAt datetime2(3) [not null, default: `sysutcdatetime()`]
+
+ indexes {
+ SourceType
+ (SourceType, SourceRef) [name: 'IX_RagDocumentChunk_Source']
+ IsActive
+ }
+
+ Note: '''
+ Chunk nội dung đã index phục vụ retrieval-augmented generation (RAG).
+ Hạ tầng cross-cutting — hỗ trợ AI Operations Assistant semantic search
+ trên các tài liệu dự án.
+
+ Spec đầy đủ: RPOM_AI_Operations_Assistant_V1.md §6 RAG Layer.
+
+ Ingestion pipeline (cron offline hằng ngày):
+   1. Duyệt tài liệu nguồn (Glossary.md, các BR, Process Playbook)
+   2. Chunk thành các window ~500 token có overlap
+   3. Tính embedding qua LLM provider (OpenAI / local)
+   4. UPSERT row RagDocumentChunk
+   5. Mark IsActive=false cho các chunk mồ côi (nguồn đã bị xoá)
+
+ Query tại runtime:
+   1. Câu hỏi user → embed bằng cùng model → vector
+   2. Top-K cosine similarity search trên cột Embedding
+   3. Chunk lấy được nhét vào system prompt LLM làm context
+
+ Lưu embedding:
+   Postgres dùng pgvector cho VECTOR type native + ivfflat/hnsw index.
+   Spec khuyến cáo pgvector cho production.
+
+ SourceRef là pointer human-readable — dùng để cite trong câu trả lời AI:
+   "Theo Glossary §3.10 PriceTable, bảng giá đang active được resolve bởi..."
+   AI bắt buộc cite SourceRef khi trả lời câu hỏi về domain/concept
+   (yêu cầu grounding NFR-AI-02).
+
+ Không có FK tới doc nguồn — chúng nằm ngoài DB (file markdown trong
+ repo). Re-ingestion replace chunk; SourceRef vẫn human-readable.
+ '''
+}
+
+// ============================================================================
+// HẠ TẦNG CROSS-CUTTING — AUDITLOG
+// ============================================================================
+// Một audit log polymorphic duy nhất cho mọi thao tác entity trong hệ thống.
+// Map từ Conceptual ERD §2.3 "Audit Log | Polymorphic NFR, vẽ ở Logical với
+// (entity_type, entity_id)".
+//
+// Thiết kế (chốt 2026-05-31, xem memory project_audit_log_centralization):
+//  - KHÔNG có foreign key (cố ý)
+//      * EntityId là polymorphic (trỏ tới bảng bất kỳ)
+//      * ActorStaffAccountId chỉ là soft ref (snapshot ActorFullName giữ
+//        lại lịch sử ngay cả khi StaffAccount bị xoá)
+//  - Cột tối giản — chỉ tên người + thao tác, không có before/after JSON,
+//    không IP, không session id (theo yêu cầu user: "ghi lại tên người
+//    thao tác và thao tác cái gì thôi")
+//  - Append-only — không bao giờ UPDATE hay DELETE row AuditLog
+//  - PK bigint (volume kỳ vọng cao)
+// ============================================================================
+
+Table AuditLog {
+ Id bigint [pk, increment]
+ EntityType varchar(50) [not null, note: 'Tên bảng: Ticket, Item, StaffAccount, Reservation, ...']
+ EntityId bigint [not null, note: 'Polymorphic — ID của row trong bảng EntityType. KHÔNG có FK (cố ý, polymorphic)']
+ Action varchar(30) [not null, note: 'CREATE / UPDATE / DELETE + business action: REOPEN, APPROVE, VOID, SEND, CANCEL, SETTLE, ...']
+ ActorStaffAccountId int [note: 'Soft ref tới StaffAccount.Id — KHÔNG có FK. Snapshot ActorFullName bên dưới giữ lịch sử nếu account bị xoá']
+ ActorFullName nvarchar(200) [note: 'Snapshot StaffAccount.FullName tại thời điểm thao tác — display name cho panel audit']
+ Timestamp datetime2(3) [not null, default: `sysutcdatetime()`]
+ Summary nvarchar(500) [note: 'Chi tiết human-readable (optional): vd "Discount applied: VIP 10% (-30,000đ)" hoặc "Status: SENT → CANCELLED"']
+
+ indexes {
+ (EntityType, EntityId, Timestamp) [name: 'IX_AuditLog_Entity_Time', note: 'Phục vụ panel "lịch sử audit của entity X"']
+ (ActorStaffAccountId, Timestamp) [name: 'IX_AuditLog_Actor_Time', note: 'Phục vụ report "các thao tác user Y đã làm"']
+ Timestamp [name: 'IX_AuditLog_Time', note: 'Scan theo khoảng thời gian']
+ }
+
+ Note: '''
+ Audit log polymorphic dùng chung. KHÔNG có foreign key (cố ý).
+
+ EntityId là polymorphic — trỏ tới row trong bảng tên ở EntityType.
+ Không enforce FK được vì target table thay đổi theo từng row.
+
+ ActorStaffAccountId là soft reference (chỉ lưu StaffAccount.Id, không
+ có FK constraint). Field snapshot ActorFullName đảm bảo lịch sử audit
+ vẫn đọc được kể cả khi StaffAccount sau đó bị đổi tên hoặc xoá.
+
+ Hợp đồng append-only: row chỉ INSERT, không UPDATE hay DELETE.
+ Mỗi thao tác ghi business (CRUD trên entity bất kỳ, hoặc business
+ action như REOPEN/APPROVE) BẮT BUỘC insert 1 row AuditLog trong cùng
+ transaction với thao tác entity. Cách implement tốt nhất:
+   - Generic repository save method (recommend cho scope capstone)
+   - HOẶC trigger DB-side (đáng tin hơn nhưng khó gắn nhãn business
+     action như REOPEN vs UPDATE)
+
+ Field Summary là chi tiết human-readable optional cho UI panel audit.
+ Ví dụ:
+   - "Discount applied: VIP 10% (-30,000đ)"
+   - "Status: SENT → CANCELLED, reason: Khách đổi ý"
+   - "Reopened by Manager Nguyễn Văn A"
+   - "Permission granted: reopen_ticket"
+ Nếu app không pass Summary, UI có thể render từ (EntityType, Action).
+
+ Lưu ý growth: bảng này sẽ phình to. Ở Physical layer:
+   - Partition theo Timestamp (theo tháng)
+   - Chuyển row >12 tháng sang bảng archive
+   - Compress columnstore index cho archive
+ Ngoài phạm vi capstone v1.
+ '''
+}
+
+// ============================================================================
+// HẠ TẦNG CROSS-CUTTING — DOMAINVERSION (aggregate polling)
+// ============================================================================
+// Snapshot version per logical scope. FE poll bảng này định kỳ để phát hiện
+// thay đổi cross-row rẻ hơn so với poll từng entity table.
+// Spec đầy đủ: docs/RPOM_Versioning_Strategy.md
+// ============================================================================
+
+Table DomainVersion {
+  Scope            varchar(50)   [pk, note: 'Khóa scope — flat enum: MENU, PRICING, FLOOR_PLAN, KITCHEN, ACCESS, CONFIG']
+  Version          bigint        [not null, default: 0, note: 'Monotonic counter, +1 mỗi lần BumpAsync (atomic UPSERT)']
+  UpdatedAt        datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedBySource  varchar(100)  [note: 'Annotation cuối cùng — vd "Uom.Create(id=11)", "Counter.Update(id=1)"']
+
+  Note: '''
+    Aggregate snapshot version cho mỗi logical scope. FE poll
+    GET /api/sync/versions?scopes=MENU,FLOOR_PLAN định kỳ để biết có
+    thay đổi không, rẻ hơn so với poll N entity table.
+
+    Bump rules (xem Versioning Strategy §6):
+      - Command handler tự gọi IVersionService.BumpAsync SAU SaveChanges.
+      - Atomic UPSERT (Postgres ON CONFLICT) — safe khi 2 handler bump
+        concurrent cùng scope.
+      - Scope không tồn tại → INSERT version=1.
+
+    Không dùng cho:
+      - Per-row poll (đã có UpdatedAt cột riêng trên transactional tables).
+      - Per-user state (Login — per-user).
+  '''
+}
+
+// ============================================================================
+// RECONCILIATION 2026-07-03 — BẢNG BỔ SUNG (đồng bộ với Rpom.Domain thật)
+// ============================================================================
+// 17 bảng dưới đây tồn tại trong source code nhưng THIẾU trong bản .dbml cũ
+// (TableLock, Module, Page, StaffAccountPageAccess, ConfigValue, RoundingConfig,
+// PosTerminal, CustomerDisplay, PrintConfig, PrintTemplate, PrintJob,
+// StaffNotification, NotificationReadState, ItemAreaLock, PaymentTransaction,
+// TicketInvoice, TicketInvoiceLine). Cột & kiểu map trực tiếp từ entity .cs.
+// Source code là chuẩn.
+// Table & Order đã được định nghĩa ở main section — không duplicate.
+// ============================================================================
+
+// ---- Area B (Spatial) bổ sung ------------------------------------------------
+Table TableLock {
+  TableId          int          [pk, ref: > "Table".Id, note: '1 lock / bàn — pessimistic UI lock chống 2 nhân viên thao tác cùng bàn']
+  StaffAccountId   int          [not null, ref: > StaffAccount.Id]
+  StaffName        nvarchar(200)[not null, note: 'Denorm để hiển thị "đang mở bởi X"']
+  AcquiredAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  LastHeartbeatAt  datetime2(3) [not null, note: 'Poll heartbeat; lock hết hạn nếu quá TTL']
+  Note: 'Table lock cho concurrency (Restaurant/TableLock.cs)'
+}
+
+Table PaymentTransaction {
+  Id                       bigint        [pk, increment]
+  Gateway                  varchar(30)   [not null, default: 'SEPAY']
+  GatewayTransactionId     bigint        [not null, note: 'ID giao dịch từ webhook SePay']
+  BankBrand                varchar(50)
+  AccountNumber            varchar(50)
+  SubAccount               varchar(50)
+  TransferType             varchar(10)   [not null, note: '"in" = tiền vào']
+  TransferAmount           decimal(18,2) [not null]
+  Code                     varchar(50)
+  Content                  nvarchar(500)
+  ReferenceCode            varchar(100)
+  Description              nvarchar(500)
+  TransactionDate          datetime2(3)  [not null]
+  RawPayload               nvarchar(max) [note: 'JSON gốc từ webhook']
+  Status                   varchar(20)   [not null, default: 'UNMATCHED', note: 'PaymentTransactionStatus: UNMATCHED | MATCHED | MISMATCH | DUPLICATE | IGNORED (xem PaymentTransactionStatus.cs)']
+  MatchedReferenceCode     varchar(100)
+  MatchedPaymentDetailId   bigint        [ref: > TicketPaymentDetail.Id, note: 'Null khi chưa khớp; set khi match với payment detail']
+  CreatedAt                datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt                datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Giao dịch chuyển khoản QR nhận từ webhook SePay, đối soát với TicketPaymentDetail (Sales/PaymentTransaction.cs)'
+}
+
+Table TicketInvoice {
+  Id                     bigint        [pk, increment]
+  TicketId               bigint        [not null, ref: > Ticket.Id]
+  TicketCode             varchar(30)   [not null]
+  CounterId              int           [not null, ref: > Counter.Id]
+  AreaId                 int           [not null, ref: > Area.Id]
+  ShiftId                int           [not null, ref: > Shift.Id]
+  TableId                int           [not null, ref: > "Table".Id]
+  TableCode              varchar(30)   [not null]
+  GuestCount             smallint      [not null]
+  WaiterStaffId          int           [ref: > StaffAccount.Id]
+  WaiterName             nvarchar(200)
+  ClosedByStaffId        int           [ref: > StaffAccount.Id]
+  ClosedByName           nvarchar(200)
+  Subtotal               decimal(18,2) [not null, default: 0]
+  DiscountAmount         decimal(18,2) [not null, default: 0]
+  DiscountPercent        decimal(5,2)  [not null, default: 0]
+  ServiceChargeAmount    decimal(18,2) [not null, default: 0]
+  ServiceChargePercent   decimal(5,2)  [not null, default: 0]
+  VatAmount              decimal(18,2) [not null, default: 0]
+  TotalAmount            decimal(18,2) [not null, default: 0]
+  RoundingAdjustment     decimal(18,2) [not null, default: 0]
+  PaidAmount             decimal(18,2) [not null, default: 0]
+  RefundAmount           decimal(18,2) [not null, default: 0]
+  ChangeAmount           decimal(18,2) [not null, default: 0]
+  OpenedAt               datetime2(3)  [not null]
+  ClosedAt               datetime2(3)  [not null]
+  CreatedAt              datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Hóa đơn snapshot bất biến của ticket lúc đóng (denorm toàn bộ để in/lưu trữ). (Sales/TicketInvoice.cs)'
+}
+
+Table TicketInvoiceLine {
+  Id                        bigint        [pk, increment]
+  TicketInvoiceId           bigint        [not null, ref: > TicketInvoice.Id]
+  ItemId                    int           [not null]
+  ItemCode                  varchar(50)   [not null]
+  ItemName                  nvarchar(200) [not null]
+  UomCode                   varchar(30)   [not null]
+  UomName                   nvarchar(50)  [not null]
+  UnitPrice                 decimal(18,2) [not null]
+  ChoicePricePerUnit        decimal(18,2) [not null, default: 0]
+  Quantity                  decimal(18,3) [not null]
+  VatPercent                decimal(5,2)  [not null, default: 0]
+  ServiceChargePercent      decimal(5,2)  [not null, default: 0]
+  ServiceChargeVatPercent   decimal(5,2)  [not null, default: 0]
+  LineDiscountPercent       decimal(5,2)  [not null, default: 0]
+  TicketDiscountPercent     decimal(5,2)  [not null, default: 0]
+  LineSubtotal              decimal(18,2) [not null]
+  TotalDiscount             decimal(18,2) [not null, default: 0]
+  ServiceChargeAmount       decimal(18,2) [not null, default: 0]
+  VatAmount                 decimal(18,2) [not null, default: 0]
+  TotalAmount               decimal(18,2) [not null]
+  DisplayOrder              int           [not null, default: 0]
+  CreatedAt                 datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Dòng hóa đơn snapshot (denorm item + thuế + discount). (Sales/TicketInvoiceLine.cs)'
+}
+
+// ---- Area A (Access) — Page-level authorization bổ sung ---------------------
+Table Module {
+  Id            int          [pk, increment]
+  Code          varchar(50)  [not null, unique]
+  Name          nvarchar(100)[not null]
+  DisplayOrder  smallint     [not null, default: 0]
+  Note: 'Nhóm phân hệ UI (ERP). (Access/Module.cs)'
+}
+
+Table Page {
+  Id            int          [pk, increment]
+  Code          varchar(50)  [not null, unique]
+  Name          nvarchar(100)[not null]
+  ModuleId      int          [not null, ref: > Module.Id]
+  DisplayOrder  smallint     [not null, default: 0]
+  Note: 'Trang/màn hình thuộc Module; cấp quyền theo trang. (Access/Page.cs)'
+}
+
+Table StaffAccountPageAccess {
+  StaffAccountId  int          [not null, ref: > StaffAccount.Id]
+  PageId          int          [not null, ref: > Page.Id]
+  CreatedAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  indexes { (StaffAccountId, PageId) [pk] }
+  Note: 'Junction: account được truy cập trang nào. (Access/StaffAccountPageAccess.cs)'
+}
+
+// ---- Area (Configuration) bổ sung -------------------------------------------
+Table ConfigValue {
+  Code                     varchar(80)  [pk, note: 'Khóa config phẳng']
+  Value                    nvarchar(max)
+  ValueType                varchar(30)  [not null, note: 'string | int | decimal | bool | json ...']
+  Description              nvarchar(500)
+  UpdatedByStaffAccountId  int          [ref: > StaffAccount.Id]
+  UpdatedAt                datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Cấu hình runtime dạng key-value có kiểu. (Configuration/ConfigValue.cs)'
+}
+
+Table RoundingConfig {
+  KeyCode      varchar(80)  [pk]
+  Digits       smallint     [not null, note: 'Số chữ số làm tròn']
+  Description  nvarchar(500)
+  CreatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Quy tắc làm tròn tiền theo key. (Configuration/RoundingConfig.cs)'
+}
+
+// ---- Area (Operations — devices, printing, notifications) bổ sung -----------
+Table PosTerminal {
+  Id           int          [pk, increment]
+  CounterId    int          [not null, ref: > Counter.Id]
+  Name         nvarchar(100)[not null]
+  DeviceToken  varchar(100) [not null, unique]
+  LastSeenAt   datetime2(3)
+  IsActive     boolean      [not null, default: true]
+  CreatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Máy POS đăng ký theo Counter. (Operations/PosTerminal.cs)'
+}
+
+Table CustomerDisplay {
+  Id                 int          [pk, increment]
+  PosTerminalId      int          [not null, ref: > PosTerminal.Id]
+  Name               nvarchar(100)[not null]
+  DeviceToken        varchar(100) [not null, unique]
+  ActivatedClientId  varchar(100)
+  ActivatedAt        datetime2(3)
+  IdleMediaUrl       nvarchar(500)
+  LastSeenAt         datetime2(3)
+  IsActive           boolean      [not null, default: true]
+  CreatedAt          datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt          datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Màn hình phụ hướng khách gắn với 1 POS terminal. (Operations/CustomerDisplay.cs)'
+}
+
+Table PrintConfig {
+  Id                int          [pk, increment]
+  CounterId         int          [ref: > Counter.Id]
+  KitchenStationId  int          [ref: > KitchenStation.Id]
+  PrintType         varchar(30)  [not null, note: 'PrintType: TAM_TINH | KET_THUC | BEP (xem PrintType.cs)']
+  PrinterName       nvarchar(100)[not null]
+  UpdatedAt         datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Map loại bản in → máy in theo counter/station. (Operations/PrintConfig.cs)'
+}
+
+Table PrintTemplate {
+  Id           int          [pk, increment]
+  PrintType    varchar(30)  [not null]
+  Name         nvarchar(100)[not null]
+  FileContent  varbinary    [not null, note: 'Nội dung template (binary)']
+  Version      int          [not null, default: 0]
+  UpdatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Template bản in. (Operations/PrintTemplate.cs)'
+}
+
+Table PrintJob {
+  Id                bigint       [pk, increment]
+  PrintType         varchar(30)  [not null]
+  EntityType        varchar(50)  [not null, note: 'PrintEntityType: TICKET | ORDER ...']
+  EntityId          bigint       [not null]
+  PrinterName       nvarchar(100)[not null]
+  CounterId         int          [ref: > Counter.Id]
+  KitchenStationId  int          [ref: > KitchenStation.Id]
+  Status            varchar(20)  [not null, default: 'PENDING', note: 'PrintJobStatus: PENDING | PRINTED | FAILED']
+  ErrorMessage      nvarchar(500)
+  CreatedAt         datetime2(3) [not null, default: `sysutcdatetime()`]
+  PrintedAt         datetime2(3)
+  Note: 'Hàng đợi lệnh in (Worker xử lý). (Operations/PrintJob.cs)'
+}
+
+Table StaffNotification {
+  Id               bigint       [pk, increment]
+  CounterId        int          [not null, ref: > Counter.Id]
+  AreaId           int          [ref: > Area.Id]
+  Type             varchar(30)  [not null, note: 'StaffNotificationType']
+  Title            nvarchar(200)[not null]
+  Body             nvarchar(500)[not null]
+  RefItemId        int
+  CreatedByStaffId int          [not null, ref: > StaffAccount.Id]
+  CreatedAt        datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Thông báo cho staff theo counter/area (vd hết món). (Operations/StaffNotification.cs)'
+}
+
+Table NotificationReadState {
+  StaffAccountId          int          [not null, ref: > StaffAccount.Id]
+  CounterId               int          [not null, ref: > Counter.Id]
+  LastReadNotificationId  bigint       [not null, default: 0]
+  UpdatedAt               datetime2(3) [not null, default: `sysutcdatetime()`]
+  indexes { (StaffAccountId, CounterId) [pk] }
+  Note: 'Con trỏ đã-đọc-tới-đâu của mỗi staff theo counter. (Operations/NotificationReadState.cs)'
+}
+
+Table ItemAreaLock {
+  ItemId            int           [not null, ref: > Item.Id]
+  AreaId            int           [not null, ref: > Area.Id]
+  LockedByStaffId   int           [not null, ref: > StaffAccount.Id]
+  IsIngredientLock  boolean       [not null, default: false, note: 'true = cascade từ IngredientLock (chỉ gỡ khi mở nguyên liệu). false = khoá thủ công F5 (LockItemArea). Phân biệt để unlock ingredient không đụng khoá F5.']
+  Note              nvarchar(500)
+  LockedAt          datetime2(3) [not null, default: `sysutcdatetime()`]
+  indexes { (ItemId, AreaId) [pk] }
+  Note: 'Khóa món hết hàng theo khu vực. (Operations/ItemAreaLock.cs)'
+}

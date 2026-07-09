@@ -1,0 +1,21 @@
+[BE/FE] KF1 US-OWN-01 — CRUD Work Position
+[BE/FE] KF1 US-OWN-02 — Gán default_position cho nhân viên
+[BE/FE] KF1 US-OWN-03 — Tạo/sửa Schedule Template
+[BE/FE] KF1 US-MGR-S01 — Cấu hình ô template (thứ×ca×vị trí → số người)
+[BE/FE] KF1 US-MGR-S02 — Generate bản nháp lịch từ template
+[BE/FE] KF1 US-MGR-S03 — Review bản nháp (ô trống/understaffed + cảnh báo)
+[BE/FE] KF1 US-MGR-S04 — Sửa bản nháp (kéo-thả + gợi ý + override cảnh báo)
+[BE/FE] KF1 US-MGR-S05 — Publish lịch
+[BE/FE] KF1 US-MGR-S06 — Sửa lịch đã publish + auto notify
+[BE/FE] KF1 US-MGR-S07 — Duyệt/từ chối yêu cầu đổi ca
+[BE/FE] KF1 US-MGR-S08 — Scrap (xoá) bản nháp trước khi publish
+[BE/FE] KF1 US-STF-01 — Khai báo weekly shift preference (UNAVAIL/AVAIL/PREFERRED)
+[BE/FE] KF1 US-STF-02 — Xem lịch làm việc của mình
+[BE/FE] KF1 US-STF-03 — Nhận notification khi lịch thay đổi
+[BE/FE] KF1 US-STF-04 — Gửi yêu cầu đổi ca với đồng nghiệp
+[BE/FE] KF1 US-STF-05 — Accept/decline yêu cầu đổi ca
+[BE/FE] KF1 US-STF-06 — Rút lại yêu cầu đổi ca (PENDING_PEER)
+[BE] KF1 US-SYS-S01 — Thuật toán greedy auto-draft
+[BE] KF1 US-SYS-S02 — Áp 12 draft rule (DR-1..12) khi auto-fill
+[BE] KF1 US-SYS-S03 — Notify nhân viên ảnh hưởng khi sửa lịch publish
+[BE] KF1 US-SYS-S04 — Notify 2 nhân viên khi swap được duyệt
