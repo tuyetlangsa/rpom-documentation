@@ -85,7 +85,7 @@
 | FR-KS-02 | **notify Kitchen Staff** the moment a new order arrives (poll-based refresh). | KS-1 |
 | FR-KS-03 | let Kitchen Staff **advance an item's cooking status** through PENDING -> PROCESSING (deducts stock via BOM) -> READY -> DONE. Supports per-component status tracking for SET_MENU items. | KS-2 |
 | FR-KS-04 | let Kitchen Staff **lock an item per area** (out-of-stock toggle), which raises a `StaffNotification` polled by FOH and Cashier. | KS-3 |
-| FR-KS-05 | derive **late orders** at read time (PROCESSING where elapsed time > expected duration) and highlight them. **[PARTIAL — config key `kitchen.late_threshold_minutes` exists (seeded default: 15 min) and `OrderItemStatus` comment says LATE is derived at read-time, but `GetKitchenOrders` handler does NOT read this config or compute late status as of v2.]** | KS-4 |
+| FR-KS-05 | derive **late orders** (PROCESSING where elapsed time > expected duration) and highlight them. **[DONE — implemented via a background scan rather than pure read-time derivation: `MarkLateOrderItemsJob` (Quartz, every 30s) stamps `IsLate` on PENDING kitchen-routed `OrderItem`/`OrderItemDetail` once elapsed since send exceeds the item's `PrepMinutes` (fallback `kitchen.late_threshold_minutes`, seeded 15 min); `GetKitchenOrders` surfaces `IsLate` at line and order-rollup level. Covered by `MarkLateOrderItemsTests`, `GetKitchenOrdersLateTests`.]** | KS-4 |
 | FR-KS-06 | show **cancelled items clearly** and keep a completed-order history for the shift. Support **pin/unpin** orders for prioritization. | KS-5 |
 | FR-KS-07 | let Kitchen Staff **process ingredient returns** (RETURN_IN stock movement) for returned items. | KS-5 |
 
