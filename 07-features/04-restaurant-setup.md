@@ -313,6 +313,19 @@ Service charge is configured at the **Area** level, not at the Table or Counter 
 - `Area.ServiceChargePercent` — e.g. 5.00 for 5% service charge
 - `Area.ServiceChargeVatPercent` — VAT applied to the service charge amount
 
+**Managed via a dedicated window** (NextERP `WinServiceCharge`, subsystem `service-charge`, page
+`nexterp.service_charge`) — separate from the Area list window. It lists every area grouped by
+counter with the two SC percentages, editable by the Owner. Backend endpoints:
+
+| Method | Route | Permission | Handler |
+|---|---|---|---|
+| GET | `/api/areas/service-charges` | `MasterDataView` | `Areas/GetAreaServiceCharges` |
+| PUT | `/api/areas/{id}/service-charge` | `MasterDataManage` | `Areas/UpdateAreaServiceCharge` |
+
+Both percentages are validated to `0..100`. The update writes an `AuditLog`
+(`Action = UPDATE_SERVICE_CHARGE`) and bumps the `FLOOR_PLAN` version scope. Only these two
+fields change here; area identity (name, counter, ...) stays with `UpdateArea`.
+
 **When a ticket is opened**, these values are snapshotted into the ticket header
 (`Ticket.ServiceChargePercent`, `Ticket.ServiceChargeVatPercent`). This ensures that changing
 the Area config later does not retroactively affect open tickets.
