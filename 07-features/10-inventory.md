@@ -266,10 +266,10 @@ ItemAreaLock
    - Bumps `VersionScopes.Menu` (line 114-115).
 4. Response: `201 Created` with movement ID, signed base qty, and new balance.
 
-**Validator rules** (`src/Rpom.Application/Inventory/CreateStockMovement/CreateStockMovement.cs:36-51`):
+**Validator rules** (`src/Rpom.Application/Inventory/CreateStockMovement/CreateStockMovement.cs:36-55`):
 - `MovementType` must be `STOCK_IN`, `ADJUST_IN`, or `ADJUST_OUT` (DEDUCT/RETURN_IN are system-only).
 - `Quantity` > 0 (sign is derived from movement type).
-- `Reason` max 500 characters.
+- `Reason` is **required** for `ADJUST_IN` / `ADJUST_OUT` (FR-OWN-15 — an adjustment must record why stock changed); optional for `STOCK_IN`. Max 500 characters.
 
 **Error codes:**
 | Code | HTTP | Condition |

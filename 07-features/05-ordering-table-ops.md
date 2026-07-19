@@ -639,12 +639,19 @@ File: `Rpom.Application/Cashier/CancelOrderItem/CancelOrderItem.cs`
 Endpoint: `POST /api/cashier/tickets/{ticketId:long}/order-items/cancel`
 Permission: `order_item:cancel_pending`
 
-**Command:** `Command(long TicketId, IReadOnlyList<CancelLine> Lines)` where
+**Command:** `Command(long TicketId, int CancellationReasonId, IReadOnlyList<CancelLine> Lines)` where
 `CancelLine(long OrderItemId, decimal? Quantity = null)`
 
+**Reason (FR-OS-07):** `CancellationReasonId` is **required** (validator: `GreaterThan(0)`) and one
+reason applies to the whole batch. The handler validates the reason exists and `IsActive`
+(else `OrderItem.InvalidCancellationReason`, 400) and records `CancellationReasonId`,
+`CancelledByStaffId`, and `CancelledAt` on every cancelled row — including the partial-cancel
+shadow row. There is no free-text note at the order-item level.
+
 **Logic:**
-- Full cancel: `cancelQty <= 0 || cancelQty >= oi.Quantity` -> mark entire row CANCELLED.
-- Partial cancel: reduce original qty, create shadow CANCELLED row linked via `OriginalOrderItemId`.
+- Full cancel: `cancelQty <= 0 || cancelQty >= oi.Quantity` -> mark entire row CANCELLED (+ reason/actor/time).
+- Partial cancel: reduce original qty, create shadow CANCELLED row (carrying reason/actor/time)
+  linked via `OriginalOrderItemId`.
 - Components: if all items of a parent set menu are fully cancelled -> cancel their components that
   are still in kitchen.
 - Order rollup: if all items terminal -> Order DONE (via `OrderRollup`).
