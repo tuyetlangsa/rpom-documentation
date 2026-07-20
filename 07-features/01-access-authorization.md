@@ -314,13 +314,18 @@ Key permissions used across the system (`Rpom.Application/Access/Permissions.cs:
 
 ### 4.5 Role CRUD
 
-**List**: `GET /api/access/roles` → returns all active roles with account count (`ListRoles.cs:18`). No auth permission on list endpoint (`staff_account:manage` at endpoint level per `ListRolesEndpoint.cs:21`).
+**List**: `GET /api/access/roles` → returns all active roles with account count + description (`ListRoles.cs`). Permission `staff_account:manage`.
 
-**Templates only — no create/update/delete yet**:
+**Custom-role CRUD** (all `staff_account:manage`) — added 2026-07-20, managed from the role panel in NextERP `WinStaffAccount`:
+- `POST /api/access/roles` `{ code, name, description? }` → creates a **non-system** role; `Code` unique + `UPPER_SNAKE`. (`CreateRole.cs`)
+- `PUT /api/access/roles/{id}` `{ name, description? }` → renames a role; **system roles rejected** (`Role.SystemRoleImmutable`, 409); `Code` immutable. (`UpdateRole.cs`)
+- `DELETE /api/access/roles/{id}` → deletes a custom role; rejected for a system role or a role still assigned to any account (`Role.InUse`, 409). (`DeleteRole.cs`)
+
+**Templates** (read-only defaults applied at account creation):
 - `GET /api/access/role-page-defaults/{roleCode}` → static in-memory lookup from `RolePageDefaults` dictionary (`GetRolePageDefault.cs:12-18`).
 - `GET /api/access/role-permission-defaults/{roleCode}` → static in-memory lookup from `RolePermissionDefaults` dictionary (`GetRolePermissionDefault.cs:12-18`).
 
-**System roles** (seeded by `AccessSeeder.cs:298-329`): Owner, Manager, Cashier, Order Staff, Kitchen Staff, Admin Vendor. All have `IsSystemRole = true` (cannot be deleted).
+**System roles** (seeded by `AccessSeeder.cs`): Owner, Manager, Cashier, Order Staff, Kitchen Staff, Admin Vendor. All have `IsSystemRole = true` — **fully immutable**: cannot be renamed, edited, or deleted.
 
 ### 4.6 Kitchen Station Selection
 
