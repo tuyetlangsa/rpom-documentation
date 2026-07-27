@@ -44,6 +44,7 @@ The universal product master. Hub of Areas C, D, E, H, and I.
 | `HasRecipe` | bool | `true` → consumption deducts materials via `BomLine`. Only meaningful when `IsStockable=true` |
 | `LowStockThreshold` | decimal? | Stock alert threshold in base UoM. Only meaningful when `IsStockable=true` |
 | `KitchenStationId` | int? FK | → KitchenStation. NULL when not kitchen-routed (raw ingredients, ready-to-sell items, SET_MENU containers) |
+| `PrepMinutes` | int? | Standard cook/prep time in minutes. Entity stays nullable for legacy rows, but Create/Update require it (1–600). Drives the per-item late threshold (`MarkLateOrderItemsJob`) and is the estimator fallback for cook-suggestion `p`. See KDS §10, §15. |
 | `IsActive` | bool | Soft delete flag. Default `true` |
 | `CreatedAt` | datetime2(3) | |
 | `UpdatedAt` | datetime2(3) | |
@@ -245,7 +246,7 @@ All endpoints under the ERP persona are gated by `Permissions.MasterDataView` (r
   id, code, name, description, imageUrl,
   baseUomId, baseUomCode, baseUomName, vatPercent,
   isStockable, hasRecipe, lowStockThreshold,
-  kitchenStationId, kitchenStationName, isActive,
+  kitchenStationId, kitchenStationName, prepMinutes, isActive,
   categories: [{ categoryId, name, isMain }],
   createdAt, updatedAt
 }
@@ -460,6 +461,7 @@ When a parent category is assigned, GetMenu expands it to all descendants via `P
 | ImageUrl: max 500 chars | `CreateItem.Validator` | `RuleFor(x => x.ImageUrl).MaximumLength(500)` |
 | BaseUomId: must be > 0 | `CreateItem.Validator` | `RuleFor(x => x.BaseUomId).GreaterThan(0)` |
 | VatPercent: 0 to 100 inclusive | `CreateItem.Validator` | `RuleFor(x => x.VatPercent).InclusiveBetween(0m, 100m)` |
+| PrepMinutes: 1 to 600 (required) | `CreateItem`/`UpdateItem.Validator` | `RuleFor(x => x.PrepMinutes).InclusiveBetween(1, 600)` |
 | LowStockThreshold: >= 0 when provided | `CreateItem.Validator` | `RuleFor(x => x.LowStockThreshold).GreaterThanOrEqualTo(0m).When(x => x.LowStockThreshold.HasValue)` |
 | At least 1 category required | `CreateItem.Validator` | `RuleFor(x => x.Categories).NotEmpty()` |
 | Exactly 1 main category | `CreateItem.Validator` | `RuleFor(x => x.Categories).Must(cs => cs.Count(c => c.IsMain) == 1)` |
