@@ -467,6 +467,45 @@ Used by both the FE payment screen (to display transaction history) and the Clos
 
 ---
 
+## 5A. E-Invoice (MInvoice)
+
+Vietnamese cash-register e-invoice issuance via the MInvoice provider. An `EInvoice` row (§2.6) is created at CloseTicket; a background worker then publishes it to MInvoice after a grace window. Config keys under `einvoice.*` (see `14-configuration-sync.md`).
+
+### 5A.1 Status machine (`EInvoiceStatus.cs`)
+
+```
+PENDING ──────> PUBLISHING ──────> PUBLISHED   (trang_thai=4, has MCQT; locked)
+  │                  │
+  │                  └──────────────> FAILED    (trang_thai=5 / error; retryable → PUBLISHING)
+  └──────────────────────────────────> CANCELLED (voided)
+```
+- **PENDING** — created at close, buyer info still editable.
+- **PUBLISHING** — worker or manual publish sent to MInvoice.
+- **PUBLISHED** — provider accepted; carries the tax-authority code (MCQT); locked.
+- **FAILED** — provider/error; retried by the worker up to `einvoice.max_retry`.
+- **CANCELLED** — voided.
+
+### 5A.2 Publish worker
+
+A background worker scans every `einvoice.poll_interval_seconds` (15s) and publishes PENDING invoices once `einvoice.publish_delay_minutes` (5) has elapsed since close — the grace window in which the cashier can still fix buyer details. Failed publishes retry up to `einvoice.max_retry` (5). Toggle the whole feature with `einvoice.enabled` (default false).
+
+### 5A.3 Endpoints (all under `api/cashier/einvoice*`)
+
+| Method | Route | Permission | Handler |
+|---|---|---|---|
+| `GET` | `api/cashier/einvoices` | `einvoice:view` | `ListEInvoices` |
+| `GET` | `api/cashier/einvoice/{ticketId}` | `einvoice:view` | `GetEInvoiceStatus` |
+| `GET` | `api/cashier/einvoice/{ticketId}/detail` | `einvoice:view` | `GetEInvoiceDetail` |
+| `GET` | `api/cashier/einvoice/{ticketId}/pdf` | `einvoice:view` | `GetEInvoicePdf` |
+| `GET` | `api/cashier/einvoice/lookup` | `einvoice:update_buyer` | `LookupBuyerByTaxCode` (tax-code → buyer name/address) |
+| `PUT` | `api/cashier/einvoice/{ticketId}/buyer` | `einvoice:update_buyer` | `UpdateEInvoiceBuyer` (only while PENDING) |
+| `POST` | `api/cashier/einvoice/{ticketId}/publish` | `einvoice:publish` | `PublishEInvoiceNow` (skip the grace window) |
+| `POST` | `api/cashier/einvoice/{ticketId}/cancel` | `einvoice:cancel` | `CancelEInvoice` |
+
+Errors: `EInvoiceErrors.cs` (§13 lists `TicketInvoiceErrors`; `EInvoice`-specific errors live in `EInvoiceErrors.cs`).
+
+---
+
 ## 6. Discount Policy Flow
 
 ### 6.1 Discount Architecture
@@ -891,6 +930,12 @@ The webhook endpoint `AllowAnonymous()` delegates authentication to the HMAC-SHA
 | `ticket:close` | `POST /tickets/{id}/close` | Ket thuc / In & ket thuc |
 | `order:send_kitchen` | `POST /discount-policy`, `DELETE /discount` | Ap dung/chinh sach giam |
 | `order_item:refund_line` | `POST /order-items/{id}/refund-line` | Tra hang (damaged dish) |
+| `einvoice:view` | `GET /cashier/einvoices`, `/einvoice/{id}`, `/detail`, `/pdf` | E-invoice list / status / PDF |
+| `einvoice:update_buyer` | `GET /cashier/einvoice/lookup`, `PUT /einvoice/{id}/buyer` | Tra MST / sua thong tin nguoi mua |
+| `einvoice:publish` | `POST /cashier/einvoice/{id}/publish` | Phat hanh ngay |
+| `einvoice:cancel` | `POST /cashier/einvoice/{id}/cancel` | Huy hoa don |
+
+See §5A for the e-invoice flow.
 
 ---
 

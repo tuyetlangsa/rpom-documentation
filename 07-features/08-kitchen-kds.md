@@ -26,7 +26,7 @@ The KDS feature covers:
 2. **Component-level lifecycle (Option B)** — Set menu components that are kitchen-routed (`KitchenStationId != null`) are cooked independently at their stations. The parent OrderItem status is DERIVED from its components, not stored directly (`OrderItemDetail.cs:13-17`). This was chosen over Option A (parent-only lifecycle) to allow parallel cooking of set components across multiple stations.
 3. **Separate ItemAreaLock table** instead of an `IsLocked` column on Item — because lock state is per-area, not global. An item might be out-of-stock at the bar area but available in the dining area. This also enables the cascade lock pattern: an IngredientLock (global) creates ItemAreaLock rows with `IsIngredientLock=true` for every area serving the recipe item (`ItemAreaLock.cs:14-18`).
 4. **Migrated from Cashier to Kitchen endpoints** — `StartCookOrderItem` and `MarkReadyOrderItem` were originally implemented as Cashier endpoints (`StartCookOrderItemEndpoint.cs:1-32` COMMENTED OUT, `MarkReadyOrderItemEndpoint.cs:1-32` COMMENTED OUT). The migration to dedicated Kitchen endpoints (`api/kitchen/order-items/start-cook`, `api/kitchen/order-items/mark-ready`) was done because: (a) kitchen staff should not need cashier permissions; (b) the kitchen endpoints omit `ticketId` (station-gated, not ticket-gated) for a simpler UX; (c) the Cashier variants would have required cross-ticket lookup. `MarkDoneOrderItem` and `CancelOrderItem` remain on Cashier because they are FOH actions (serve dish, cancel before cooking).
-5. **Late detection is FE-computed** — the BE stores no `IsLate` flag. The config key `kitchen.late_threshold_minutes` (default 15) exists at `ConfigCodes.cs:26` but is not consumed by the current BE handlers. The FE calculates elapsed time from `SentAt` and applies a hardcoded 30-minute threshold for the "Trễ" badge (`KdsBoard.tsx`). This is a known inconsistency: the BE config defaults to 15 minutes but the FE hardcodes 30.
+5. **Late detection is BE-authoritative** (since 2026-07-11) — a 30s background job (`MarkLateOrderItemsJob`) stamps a sticky `OrderItem.IsLate` / `OrderItemDetail.IsLate` flag when a PENDING dish exceeds its per-item threshold (`Item.PrepMinutes`, falling back to the config `kitchen.late_threshold_minutes` = 15). `LateMinutes` is frozen at MarkDone for reporting. Rush (`OrderItem.IsRushed`) is gated to late lines only. See §10. (As of 2026-07-27 every FE surface — Cashier/Order `OrderDetailTab` **and** the KDS `KdsBoard` — consumes `IsLate` from the API; the earlier FE-computed 30-minute hardcode in `KdsBoard.tsx` has been removed.)
 
 ---
 
@@ -156,8 +156,11 @@ Key kitchen-related fields:
 | `OriginalOrderItemId` | long? FK | Self-ref for refund lines (negative Quantity) |
 | `Version` | int | Optimistic concurrency for kitchen-vs-waiter race |
 | `UpdatedAt` | datetime2(3) | Poll cursor for KDS realtime refresh |
+| `IsLate` | bool | Stamped by `MarkLateOrderItemsJob` when a PENDING kitchen-routed line exceeds its prep threshold. Sticky — never cleared. See §10. |
+| `LateMinutes` | int? | Frozen at MarkDone: `round((DoneAt − SentAt) min) − (Item.PrepMinutes ?? 15)`. Signed. NULL until DONE. See §10. |
+| `IsRushed` | bool | Cashier "hối bếp" marker (toggled via `RushOrderItem`). Only settable on late lines. See §10.5. |
 
-**Source:** `OrderItem.cs:23-110`
+**Source:** `OrderItem.cs:23-113`
 
 ### 3.4 Order Rollup
 
@@ -764,21 +767,67 @@ Pins are loaded and applied in GetKitchenOrders: pinned Orders float to top with
 
 ---
 
-## 10. Late Order Detection
+## 10. Late Order Detection & Rush (Hối bếp)
 
-### 10.1 BE Config
+**Status:** BE-authoritative (implemented 2026-07-11, spec `docs/superpowers/specs/2026-07-05-kitchen-late-rush-design.md`). Replaces the previous FE-computed 30-minute hardcode.
 
-The config key `kitchen.late_threshold_minutes` is defined at `ConfigCodes.cs:26` with a default value of `15` (minutes) seeded at `ConfigValueSeeder.cs:41`.
+### 10.1 Per-item threshold
 
-**IMPORTANT:** This config key is NOT consumed by any current BE handler. The late detection is entirely FE-computed based on elapsed time from `SentAt`.
+- `Item.PrepMinutes int?` (`Item.cs`) — expected prep time in minutes for a dish. `NULL` → falls back to the global config `kitchen.late_threshold_minutes` (`ConfigCodes.KitchenLateThresholdMinutes`, seeded `15` at `ConfigValueSeeder.cs`).
+- No new config key was added — the existing `kitchen.late_threshold_minutes` is now actually consumed (previously dead config).
 
-### 10.2 FE Calculation
+### 10.2 Late rule (definition)
 
-The KdsBoard (`KdsBoard.tsx`) calculates `elapsedMinutes = now - sentAt` and displays a "Trễ" badge with red card border when elapsed > 30 minutes. This hardcoded 30-minute threshold does NOT match the BE config's 15-minute default — a known inconsistency to be reconciled.
+A dish (line or set-menu component) is **late** when:
+```
+Status = PENDING  AND  KitchenStationId IS NOT NULL  AND  now − SentAt > COALESCE(Item.PrepMinutes, 15)
+```
+- **Clock = `SentAt`** (kitchen hasn't started it yet). This is the "queue wait" definition, deliberately different from F2's cook-time definition (F2 clocks from START_COOK). Rationale: rush chases dishes the kitchen has not begun.
+- **Threshold = the row's own item.** A set-menu component uses the **component item's** `PrepMinutes` (not the parent's), clocked from the **parent's `SentAt`** (components have no own send time).
+
+### 10.3 `MarkLateOrderItemsJob` — the background scan
+
+- Quartz `IJob` at `src/Rpom.Infrastructure/Kitchen/MarkLateOrderItemsJob.cs`, scheduled every **30s** (`ConfigureMarkLateOrderItemsJob.cs`), `[DisallowConcurrentExecution]`. Invokes the MediatR command `MarkLateOrderItems` (`src/Rpom.Application/Kitchen/MarkLateOrderItems/MarkLateOrderItems.cs`).
+- Scans PENDING, kitchen-routed `OrderItems` **and** `OrderItemDetails` (independently), stamps `IsLate = true` + touches `UpdatedAt`.
+- **Sticky + idempotent:** guarded by `WHERE !IsLate` — each row flips `false→true` exactly once, never reset (even after it starts cooking). `IsLate = true` therefore means "this dish crossed the late threshold at some point."
+- **Conditional version bump:** bumps `VersionScopes.Kitchen` only on a scan where ≥1 new dish went late (`lateLines.Count + lateComps.Count > 0`) — matches every sibling OrderItem-status handler so the KDS board refetches; avoids churn on idle scans.
+
+### 10.4 `LateMinutes` — frozen reporting figure
+
+Computed and **frozen** when a dish reaches DONE (so a later `Item.PrepMinutes` edit cannot corrupt history):
+- `MarkDoneOrderItem` (`MarkDoneOrderItem.cs`): `oi.LateMinutes = round((DoneAt − SentAt) min) − (Item.PrepMinutes ?? 15)`.
+- `MarkDoneComponent` (`MarkDoneComponent.cs`): same, anchored on the **parent's `SentAt`** and the component item's `PrepMinutes`.
+- Anchor = `DoneAt` (total customer wait: kitchen + running the food). Signed (negative = served ahead of budget). NULL until DONE; stays NULL for CANCELLED.
+
+### 10.5 Rush (Hối bếp) — `OrderItem.IsRushed` + late gate
+
+- Rush is a per-line marker `OrderItem.IsRushed bool`, toggled by cashier/order staff via `RushOrderItem` (`src/Rpom.Application/Cashier/RushOrderItem/RushOrderItem.cs`, `POST api/cashier/tickets/{ticketId}/order-items/rush`). Set-menu components inherit the parent line's flag (KDS reads `d.OrderItem.IsRushed`). Requires ticket OPEN + table lock. Bumps KITCHEN + FLOOR_PLAN.
+- **Reordering (corrected 2026-07-24):** rush is NOT purely a marker. The **backend** `GetKitchenOrders` sort does not key on rush (`GetKitchenOrders.cs:138-140` sorts `pinned → PinnedAt → SentAt`; `IsRushed` there is only a display rollup). But the **FE board** `compareKitchenQueueOrders` (`kitchenService.ts`) DOES float rushed orders up — order-card precedence on the board is **`pin → rush → FIFO`**. So on the live screen a rushed order visibly rises (below pinned ones). The cook-suggestion strip (§15) deliberately uses the opposite precedence (`rush → pin`).
+- **Late gate (workflow enforcement, 2026-07-12):** turning rush **ON** (`Rush = true`) is allowed **only on lines that are currently late** — the line's own `IsLate`, or (for a set menu, whose container is never kitchen-routed) any of its components' `IsLate`. Otherwise `Result.Failure(OrderItemErrors.NotLate)`. Turning rush **OFF** is always allowed. Rationale: hối một món chưa trễ là sai quy trình.
+- **Note (≤30s lag):** the gate reads the stored `IsLate` flag, which the 30s job sets. A dish that just crossed the threshold may be blocked from rush for up to one scan cycle until the job stamps it.
+
+### 10.6 Surfacing on read models
+
+- KDS `GetKitchenOrders`: `KitchenItem.IsLate` + `KitchenItem.IsRushed` per row; `KitchenOrder.IsLate` / `KitchenOrder.IsRushed` = any child late/rushed (batch highlight).
+- Cashier `GetTicketDetails`: `OrderedItem.IsLate` + `OrderedItem.LateMinutes`, `OrderedComponent.IsLate` + `OrderedComponent.LateMinutes`, `OrderBatch.IsLate`. (`IsRushed` is **not yet** surfaced on `GetTicketDetails` — a known gap on the rush side.)
+- **FE render (2026-07-26):** the Cashier + Order **Chi tiết** tab (`OrderDetailTab.tsx`, shared) reads these fields and draws a red badge (`lateBadgeLabel`) next to the status badge on both the main row and each component row — **"Trễ"** while `LateMinutes` is NULL (dish not yet DONE), **"Trễ N'"** once frozen at DONE. No header/batch-level badge (decided 2026-07-26). Mapper: `mapTicketDetail.ts` carries `isLate`/`lateMinutes` onto anchor + component rows. This consumes the BE-authoritative flag — no FE recompute. The KDS `KdsBoard` does the same (see §12.2).
+
+### 10.7 Granularity note (late vs rush)
+
+Late is tracked **per component** (`OrderItemDetail.IsLate`, independent SLA per station), while rush is tracked at the **parent line** (components inherit `OrderItem.IsRushed`). Intentional — late is a per-dish SLA, rush is a human command on the line the cashier sees — but FE should render the two markers accordingly.
+
+### Deferred (v2)
+- F2-style cook-time late (`now − StartCookAt > threshold`) as a second metric.
+- Late reporting/aggregation (F2 `Kitchen_LateReport` equivalent) — `LateMinutes` is the raw material.
+- Surfacing `IsRushed` on `GetTicketDetails`; ERP editing of `Item.PrepMinutes` (should bump `KITCHEN`).
 
 ---
 
 ## 11. Operational Notifications
+
+There are **two independent notification systems**, one per direction:
+- **§11.1–11.4 `StaffNotification`** — kitchen → FOH. Emitted when the kitchen locks/unlocks a **menu item per area** (`ITEM_OUT_OF_STOCK` / `ITEM_BACK_IN_STOCK`); broadcast by `CounterId` so cashier terminals see "hết hàng".
+- **§11.5 `KitchenNotification`** — kitchen → kitchen. Emitted when a station locks/unlocks a shared **ingredient** (`INGREDIENT_LOCK` / `INGREDIENT_UNLOCK`); broadcast to all kitchen stations.
 
 ### 11.1 Entity: `StaffNotification` (`src/Rpom.Domain/Operations/StaffNotification.cs`)
 
@@ -811,6 +860,13 @@ Notifications are created in `ItemAreaLockSupport.EmitAsync()`, called by LockIt
 
 **Source:** `ItemAreaLockSupport.cs` (EmitAsync method)
 
+**Endpoints** (all gated `notification:view`):
+| Method | Route | Handler |
+|---|---|---|
+| `GET` | `api/notifications` | `GetNotifications` |
+| `GET` | `api/notifications/unread-count` | `GetUnreadNotificationCount` |
+| `POST` | `api/notifications/read` | `MarkNotificationsRead` |
+
 ### 11.4 NotificationReadState (`NotificationReadState.cs`)
 
 | Field | Type | Notes |
@@ -823,6 +879,32 @@ Notifications are created in `ItemAreaLockSupport.EmitAsync()`, called by LockIt
 Keyed by (Staff, Counter) to handle staff changing counters mid-shift. Unread badge count = `StaffNotification` rows at the counter with `Id > LastReadNotificationId`.
 
 **Source:** `NotificationReadState.cs:13-25`
+
+### 11.5 Entity: `KitchenNotification` (`src/Rpom.Domain/Operations/KitchenNotification.cs`)
+
+Kitchen-to-kitchen alert, broadcast to **every** station (not per-recipient).
+
+| Field | Type | Notes |
+|---|---|---|
+| `Id` | long PK | Auto-increment |
+| `Type` | string | `INGREDIENT_LOCK` or `INGREDIENT_UNLOCK` (`KitchenNotificationType.cs`) |
+| `Title` | string | Localized title |
+| `Body` | string | Localized body |
+| `RefItemId` | int? | Soft ref to the ingredient Item (NO FK) |
+| `CreatedByKitchenStationId` | int? | Station that triggered it |
+| `CreatedByStaffId` | int | Staff who triggered it |
+| `CreatedAt` | datetime2(3) | |
+
+**Emission:** `LockIngredient` / `UnlockIngredient` handlers create one row per lock/unlock.
+
+**Read cursor — `KitchenNotificationReadState`** (`KitchenNotificationReadState.cs`): `StaffAccountId` (PK) + `LastReadNotificationId` + `UpdatedAt`. Unread count = `KitchenNotification` rows with `Id > LastReadNotificationId`. Note this cursor is per-**staff** only (no counter dimension, unlike FOH's `NotificationReadState`).
+
+**Endpoints** (all gated `kds:view`):
+| Method | Route | Handler |
+|---|---|---|
+| `GET` | `api/kitchen/notifications` | `GetKitchenNotifications` |
+| `GET` | `api/kitchen/notifications/unread-count` | `GetUnreadKitchenNotificationCount` |
+| `POST` | `api/kitchen/notifications/mark-read` | `MarkKitchenNotificationsRead` |
 
 ---
 
@@ -845,7 +927,7 @@ Keyed by (Staff, Counter) to handle staff changing counters mid-shift. Unread ba
 - **No station:** "Chưa chọn bếp. Vui lòng đăng xuất và đăng nhập lại module Bếp."
 - **Empty:** "Không có order nào" when filtered orders list is empty
 - **Error:** Red error banner on KitchenHeader when load fails
-- **Late:** Red card border + "Trễ" badge when elapsed > 30 mins from SentAt
+- **Late (BE-authoritative since 2026-07-27):** Red card border + red "Trễ món" order badge from `KitchenOrder.IsLate` (rollup = any child late), **plus** a per-item red "Trễ" chip from `KitchenItem.IsLate` next to the dish name — so the cook sees exactly which dish is late, not just the order. The old FE recompute (hardcoded `LATE_MINUTES = 30` + the orange "warning" gradient + progress bar) was removed; late is now binary (trễ / không-trễ), matching Cashier/Order semantics. `isLate` is threaded through the DTO in `kitchenService.ts` (`KitchenQueueItemDto`/`KitchenQueueOrderDto` + mappers). `elapsedMinutes`/"X phút trước" remains display-only (red when late), never a late decision. Badge/chip color `#ba1a1a` matches `OrderDetailTab`.
 - **Returned items:** Yellow background + "Trả lại" label + "Xử lý" button
 - **Ingredient panel:** 240px right sidebar, searchable, low-stock warnings, divider between relevant and all stocks
 
@@ -981,3 +1063,100 @@ This classification is used for display/styling differentiation in the FE.
 - `src/utils/kitchenStationContext.ts`
 - `src/utils/kitchenStation.ts`
 - `src/utils/kitchenCounterContext.ts`
+
+---
+
+## 15. Cook Suggestion (ATC) — Advisory "Cook Next"
+
+**Status:** Implemented (2026-07-20, branch `feature/kds-atc-cook-suggestion`).
+**Design docs:** `docs/06-design-history/specs/2026-07-18-kds-cook-sequencing-research.md` (algorithm comparison), `docs/06-design-history/specs/2026-07-20-kds-atc-cook-suggestion-spec.md` (concept + spec).
+
+### 15.1 Purpose & design stance
+
+The KDS board orders dishes **FIFO by `SentAt`**, with two manual human overrides (Pin, Rush). It offers no guidance on which dish to cook next. This feature adds an **advisory** ranked list computed from historical operating data.
+
+**It is strictly additive.** The board, its two-tier sorting (`GetKitchenOrders.cs:138-148` on BE; `compareKitchenQueueOrders` and `buildOrderDisplayBlocks` on FE) and the whole cook lifecycle are **unchanged** — the FE branch for this feature is 123 insertions and **0 deletions**. The chef still presses Start Cook; the system only suggests. This also keeps the untouched FIFO board usable as an A/B baseline.
+
+### 15.2 Algorithm — ATC (Apparent Tardiness Cost)
+
+Each kitchen station is modelled as a single-machine scheduling problem; each PENDING dish is a job. Priority index (highest is cooked first):
+
+```
+Index_j(t) = ( w_j / p_j ) · exp( − max( d_j − p_j − t , 0 ) / ( K · p̄ ) )
+```
+
+| Symbol | Meaning | Source |
+|---|---|---|
+| `p` | estimated cook time (min) | median historical `ReadyAt − StartCookAt` per `ItemId` |
+| `d` | due time | `SentAt + Item.PrepMinutes` |
+| `t` | now | `IDateTimeProvider.UtcNow` |
+| `w` | weight | fixed at `1` in v1 (rush/pin are ordering overrides, not weights) |
+| `K` | lookahead | config `kitchen.atc.k` (low → EDD-like, high → SPT-like) |
+| `p̄` | mean `p` of the current queue | computed per request |
+
+The rule self-switches: with plenty of slack it behaves like SPT (clear quick dishes), near/past due like EDD (rescue late dishes). Unlike pure EDD it will not sink the whole queue into one already-doomed slow dish.
+
+### 15.3 Candidate selection
+
+Same filters as `GetKitchenOrders`, restricted to actionable work:
+- `OrderItem` and `OrderItemDetail` rows with `KitchenStationId == currentStaff.KitchenStationId`
+- `Status == PENDING`, order `SENT`/`PROCESSING`, ticket `OPEN`
+- **Refund lines excluded** (`OriginalOrderItemId != null`) — a refund is not cooked
+- Set-menu components take the **parent's** `SentAt` and `IsRushed`, but their **own** `IsLate` and their own item's `PrepMinutes`; quantity is `component.Quantity × parent.Quantity` (consistent with `GetKitchenOrders.cs:110`)
+
+Ordering: `IsRushed` desc → `IsPinned` desc → `Index` desc → `SentAt` asc (deterministic tie-break).
+
+### 15.4 Cook-time estimator
+
+`ICookTimeEstimator.GetMedianMinutesAsync(itemIds, ct)` (batched, avoids N+1). Fallback chain, always clamped to ≥ 1 minute:
+
+1. median of historical samples, if `>= kitchen.atc.estimator.min_samples`
+2. else `Item.PrepMinutes`
+3. else `kitchen.late_threshold_minutes` — the **single** system-wide fallback, shared with the late-detection job (`MarkLateOrderItems.cs`). (Both features use `Item.PrepMinutes` per-item first; the config is only the last-resort constant for an item that has none. Unified 2026-07-24 so the strip and the board can never disagree about lateness — the earlier `kitchen.atc.default_prep_minutes` was dropped.)
+
+Samples pool `ReadyAt − StartCookAt` from **both** `OrderItems` and `OrderItemDetails` within `window_days`, **excluding refund/return lines** (`OriginalOrderItemId != null`) so a returned dish can't skew the median. Non-positive durations and anything above `outlier_cap_minutes` are discarded (guards against a forgotten Mark Ready). `window_days` is clamped to `[1, 90]` — a negative value would push the cutoff into the future (silently learning nothing) and a huge one would load a year of rows. The whole sample map is cached with a TTL because the KDS polls every ~2s; the TTL is clamped to ≥ 1 minute so an operator entering `0` cannot crash the endpoint.
+
+### 15.5 API
+
+| Method | Route | Permission | Handler |
+|---|---|---|---|
+| `GET` | `/api/kitchen/cook-suggestions` | `kds:view` | `GetCookSuggestions` |
+
+Read-only: no writes, no `AuditLog`, **no version-scope bump**. Station is taken from the JWT claim, never from the request. Returns `(KitchenStationId, KitchenStationName, Suggestion[])`; each `Suggestion` carries `Rank` (1-based), identity (`Id`, `IsSetComponent`, `ParentOrderItemId`, `OrderId` for board navigation), display fields, `EstCookMinutes`, `DueInMinutes` (negative = past due), `Score`, `IsRushed`, `IsLate`, `IsPinned`, and `Reasons`.
+
+`Reasons` are **display-only badges** and never affect ranking: `RUSHED`, `PINNED`, `LATE` (`IsLate` or past due), `NEAR_DUE` (slack ≤ threshold; mutually exclusive with `LATE`, which wins), `QUICK` (`p` ≤ threshold).
+
+**Override precedence (intentional, decided 2026-07-24):** the strip orders `rush → pin → ATC score → SentAt`, i.e. **rush above pin**. This is the OPPOSITE of the board (§10.5: board is `pin → rush`). Deliberate — a rush is an immediate "cook this now" command from the cashier, whereas a pin is a passive follow marker. `PINNED`/`RUSHED` badges surface both so a low-score item at rank 1 explains itself. Because both are hard ordering overrides, a pinned or rushed dish can outrank a higher-`Score` dish; the badge is how the cook sees why.
+
+### 15.6 Configuration
+
+| Code | Default | Meaning |
+|---|---|---|
+| `kitchen.atc.enabled` | `true` | Feature flag — off returns an empty list, strip disappears |
+| `kitchen.atc.k` | `2.0` | ATC lookahead K |
+| `kitchen.atc.top_n` | `5` | Max suggestions returned |
+| `kitchen.atc.estimator.min_samples` | `5` | Min samples before median is trusted |
+| `kitchen.atc.estimator.window_days` | `30` | History window |
+| `kitchen.atc.estimator.outlier_cap_minutes` | `240` | Discard samples above this |
+| `kitchen.atc.estimator.refresh_minutes` | `10` | Estimator cache TTL |
+| `kitchen.atc.near_due_minutes` | `5` | `NEAR_DUE` badge threshold (on slack) |
+| `kitchen.atc.quick_minutes` | `4` | `QUICK` badge threshold (on `p`) |
+
+Config rows are seeded idempotently at runtime — no EF migration required.
+
+### 15.7 FE
+
+`CookSuggestionStrip.tsx` renders at the top of `KdsBoard`, above the filter tabs. It fetches its own data and registers its own `KITCHEN` sync reloader, so it refreshes on version bump rather than on a separate timer. It renders `null` when there are no suggestions and swallows errors silently — an auxiliary aid must never block the board. Clicking a chip calls `onPick(orderId, ticketId, itemId)`, which invokes `expandOrder(orderId, ticketId, itemId?)` in `KdsBoard.tsx` — additive to `expandedKeys` only (never collapses or reorders). The board then **reveals** the target card if it is off-screen (pages in via `loadMore` until the card mounts, then `scrollIntoView`) and **flashes** the exact clicked item (`focusOrderKey` + `flashItemKey`, `kds-flash` keyframe) so the cook sees precisely which dish the suggestion pointed at.
+
+### 15.8 Deferred (v2)
+
+- **Integrated reorder** — ranking the board cards themselves by a roll-up (max dish score) instead of only suggesting.
+- **Batching** — grouping identical `ItemId`s to exploit setup savings; this breaks the ATC assumption that cook time is independent of sequence, so it must model the saving explicitly.
+- Station-/daypart-specific `p`; predictive prep; cross-station coursing; soft-weight rush instead of hard override.
+- Known deferrals in the estimator: cache stampede on TTL expiry, and the first caller's `CancellationToken` driving the shared rebuild.
+
+### 15.9 Source files
+
+**BE:** `src/Rpom.Application/Kitchen/CookSuggestions/{CookSuggestionScorer,CookTimeEstimation,GetCookSuggestions}.cs`, `src/Rpom.Application/Abstraction/Kitchen/ICookTimeEstimator.cs`, `src/Rpom.Infrastructure/Kitchen/CookTimeEstimator.cs`, `src/Rpom.Api/Endpoints/Kitchen/GetCookSuggestionsEndpoint.cs`
+**Tests:** `tests/Rpom.Application.Tests/Kitchen/{CookSuggestionScorerTests,CookTimeEstimationTests,GetCookSuggestionsTests}.cs`
+**FE:** `src/pages/KitchenPage/{CookSuggestionStrip.tsx,cookSuggestion.ts}`, `src/services/kitchenService.ts` (`getCookSuggestions`)

@@ -434,7 +434,18 @@ All known codes, grouped by domain:
 - `reservation.min_advance_minutes` — minimum advance booking (120; 0 = off)
 
 ### Kitchen (NUMBER)
-- `kitchen.late_threshold_minutes` — minutes before PROCESSING dish shows LATE on KDS (15)
+- `kitchen.late_threshold_minutes` — **fallback** late threshold in minutes, used only when the dish's `Item.PrepMinutes` is null. `MarkLateOrderItemsJob` (30s) stamps `IsLate` when a PENDING kitchen line's wait from `SentAt` exceeds its per-item `Item.PrepMinutes` (this fallback if null). (15). See KDS §10.
+
+### Kitchen — Cook Suggestion / ATC (see KDS §15.6 for full detail)
+- `kitchen.atc.enabled` — master on/off for the advisory cook-next strip (true)
+- `kitchen.atc.k` — ATC look-ahead scaling constant K (2.0)
+- `kitchen.atc.top_n` — number of suggestions returned (5)
+- `kitchen.atc.estimator.min_samples` — min history samples before using median cook time (5)
+- `kitchen.atc.estimator.window_days` — history window for cook-time samples, clamped 1–90 (30)
+- `kitchen.atc.estimator.outlier_cap_minutes` — cap on a single sample to blunt outliers (60)
+- `kitchen.atc.estimator.refresh_minutes` — estimator cache TTL, min 1 (10)
+- `kitchen.atc.near_due_minutes` — `NEAR_DUE` badge threshold on slack (5)
+- `kitchen.atc.quick_minutes` — `QUICK` badge threshold on estimated cook time `p` (4)
 
 ### Customer Display + QR (TEXT)
 - `customer_display.idle_media_url` — fallback idle media URL
@@ -458,6 +469,52 @@ All known codes, grouped by domain:
 
 ### Transfer Table (BOOL)
 - `transfer.use_target_area_service_charge` — use target area's SC when transferring (true)
+
+### E-Invoice / MInvoice (BOOL)
+- `einvoice.enabled` — auto-issue e-invoice when a bill closes (false)
+
+### E-Invoice / MInvoice (TEXT)
+- `einvoice.minvoice_base_url` — MInvoice host (test tenant) (`https://0106026495-999.minvoice.site`)
+- `einvoice.username` — MInvoice API account ("")
+- `einvoice.password` — MInvoice API password ("")
+- `einvoice.ma_dvcs` — MInvoice business-unit code (`VP`)
+- `einvoice.invoice_series` — cash-register invoice series, e.g. `1C25MYY` ("")
+- `einvoice.payment_method_name` — default payment method printed on the invoice (`TM/CK`)
+- `einvoice.taxlookup_quickmaster_url` — QuickMasterAPI URL for tax-code lookup ("")
+- `einvoice.taxlookup_api_key` — auth key to QuickMasterAPI, if required ("")
+
+### E-Invoice / MInvoice (NUMBER)
+- `einvoice.publish_delay_minutes` — grace window after bill close before publishing (5)
+- `einvoice.max_retry` — worker retries on publish failure (5)
+- `einvoice.poll_interval_seconds` — worker scan cycle in seconds (15)
+
+### Email / SMTP (BOOL)
+- `email.enabled` — enable outbound email via SMTP (false)
+- `email.enable_ssl` — enable SSL/TLS for SMTP (true)
+
+### Email / SMTP (TEXT)
+- `email.smtp_host` — SMTP host ("")
+- `email.smtp_username` — SMTP username ("")
+- `email.smtp_password` — SMTP password ("")
+- `email.from_address` — sender address (`no-reply@rpom.local`)
+- `email.from_name` — sender display name (`RPOM`)
+
+### Email / SMTP (NUMBER)
+- `email.smtp_port` — SMTP port (587)
+
+### Staff Scheduling (NUMBER) — ⚠️ WIP: entities + config seeded, DB tables not yet migrated (design-history only, see `06-design-history/specs/2026-07-13-staff-scheduling-design.md`)
+- `schedule.max_shifts_per_day` — max shifts per employee per day, C1 (1)
+- `schedule.max_hours_per_week` — weekly hours cap per employee, hard constraint C2 (48)
+- `schedule.max_consecutive_work_days` — max consecutive working days, C3 (6)
+- `schedule.min_rest_hours_between_shifts` — min rest hours between two shifts, C4 (12)
+- `schedule.auto_generate_template_id` — template id for auto-generate; empty = unset ("")
+- `schedule.published_edit_lead_time_hours` — only edit a published assignment while ≥ this many hours out (24)
+- `schedule.swap_request_lead_time_hours` — swap must be raised ≥ this many hours before the earliest shift (24)
+- `schedule.swap_escalation_lead_time_hours` — escalation scan window (hours) before the earliest shift (24)
+
+### Staff Scheduling (TEXT) — ⚠️ WIP (see above)
+- `schedule.auto_generate_run_at` — when the job drafts next week: `DOW HH:mm` (`MON 00:00`)
+- `schedule.auto_publish_deadline` — auto-publish deadline for next-week draft: `DOW HH:mm` (`SAT 18:00`)
 
 ---
 
