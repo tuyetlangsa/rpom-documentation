@@ -202,6 +202,8 @@ Sent line item with kitchen lifecycle. Immutable once created from CartItem on s
 | `StartCookAt` | DateTime? | |
 | `ReadyAt` | DateTime? | |
 | `DoneAt` | DateTime? | |
+| `IsLate` | bool | Stamped by `MarkLateOrderItemsJob` when a PENDING kitchen line exceeds its prep threshold (`Item.PrepMinutes`, fallback `kitchen.late_threshold_minutes`). Sticky — never cleared. See KDS §10. |
+| `LateMinutes` | int? | Frozen at MarkDone: `round((DoneAt − SentAt) min) − (Item.PrepMinutes ?? 15)`. Signed (negative = under budget). NULL until DONE. See KDS §10. |
 | `CancelledAt` | DateTime? | |
 | `CancellationReasonId` | int? | |
 | `CancellationNote` | string? | |
@@ -246,6 +248,8 @@ Sub-detail of OrderItem for SET_MENU breakdown. Mirrors CartItemDetail but for S
 | `StartCookAt` | DateTime? | |
 | `ReadyAt` | DateTime? | |
 | `DoneAt` | DateTime? | |
+| `IsLate` | bool | Per-component late flag (independent SLA per station), stamped by `MarkLateOrderItemsJob`. Sticky. See KDS §10.7. |
+| `LateMinutes` | int? | Frozen at MarkDoneComponent: `round((DoneAt − parent.SentAt) min)`. NULL until DONE. See KDS §10.4. |
 
 **Component-level kitchen lifecycle (Option B):** A set component that is kitchen-routed
 (`KitchenStationId` != null) is cooked INDEPENDENTLY at its station. The parent OrderItem's
@@ -639,12 +643,19 @@ File: `Rpom.Application/Cashier/CancelOrderItem/CancelOrderItem.cs`
 Endpoint: `POST /api/cashier/tickets/{ticketId:long}/order-items/cancel`
 Permission: `order_item:cancel_pending`
 
-**Command:** `Command(long TicketId, IReadOnlyList<CancelLine> Lines)` where
+**Command:** `Command(long TicketId, int CancellationReasonId, IReadOnlyList<CancelLine> Lines)` where
 `CancelLine(long OrderItemId, decimal? Quantity = null)`
 
+**Reason (FR-OS-07):** `CancellationReasonId` is **required** (validator: `GreaterThan(0)`) and one
+reason applies to the whole batch. The handler validates the reason exists and `IsActive`
+(else `OrderItem.InvalidCancellationReason`, 400) and records `CancellationReasonId`,
+`CancelledByStaffId`, and `CancelledAt` on every cancelled row — including the partial-cancel
+shadow row. There is no free-text note at the order-item level.
+
 **Logic:**
-- Full cancel: `cancelQty <= 0 || cancelQty >= oi.Quantity` -> mark entire row CANCELLED.
-- Partial cancel: reduce original qty, create shadow CANCELLED row linked via `OriginalOrderItemId`.
+- Full cancel: `cancelQty <= 0 || cancelQty >= oi.Quantity` -> mark entire row CANCELLED (+ reason/actor/time).
+- Partial cancel: reduce original qty, create shadow CANCELLED row (carrying reason/actor/time)
+  linked via `OriginalOrderItemId`.
 - Components: if all items of a parent set menu are fully cancelled -> cancel their components that
   are still in kitchen.
 - Order rollup: if all items terminal -> Order DONE (via `OrderRollup`).
@@ -988,6 +999,11 @@ Permission: `CashierViewTicket`
 
 Returns 5 sections: Info (header + totals), ItemDetails (bucket aggregates), OrderBatches (sent
 orders with kitchen status), OrderingItems (draft cart with lock flags), PaymentSection.
+
+**Late surfacing:** `OrderedItem` and `OrderedComponent` carry `IsLate` + `LateMinutes`, and
+`OrderBatch.IsLate` = any child late. The FE renders a red "Trễ" badge next to the status badge in
+the **Chi tiết** tab (`OrderDetailTab.tsx`, shared by Cashier `/so-do-ban` and Order `/order`) —
+"Trễ" while the dish is still cooking (`LateMinutes` NULL), "Trễ N'" once DONE. See KDS §10.6.
 
 ### 8.4 GetTicketsOnTable
 
