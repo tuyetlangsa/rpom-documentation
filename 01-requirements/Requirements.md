@@ -103,7 +103,7 @@
 | ~~FR-MGR-07~~ | *(Schedule edit and publish — **DEFERRED**.)* | — |
 | ~~FR-MGR-08~~ | *(Discard draft schedule — **DEFERRED**.)* | — |
 | ~~FR-MGR-09~~ | *(Shift swap approval — **DEFERRED**.)* | — |
-| ~~FR-MGR-10~~ | *(Manager authorization for exceptions — **DEFERRED**.)* | — |
+| FR-MGR-10 | let a **manager be named as accountable** for exception operations (ticket cancel). **[DONE — implemented as an accountability record, see NFR-SEC-04. Not an authorization gate.]** | — |
 | ~~FR-MGR-11~~ | *(Staff self-service schedule viewing/preferences/swaps — **DEFERRED**.)* | — |
 | FR-MGR-12 | provide an **Ingredient Consumption report** — total quantity consumed per material item over a date range, filterable by item / category. | MGR-9 |
 | FR-MGR-13 | provide a **Stock Level Alert dashboard** — current `ItemStock.current_qty` per stockable item, highlighting items at or below `low_stock_threshold` and items in negative stock. | MGR-9 |
@@ -157,7 +157,7 @@
 | NFR-SEC-02 | The system shall support **JWT token-based authentication** with BCrypt password hashing. Counter/kitchen-station context is selected post-login. | All operational users |
 | NFR-SEC-03 | The system shall support **password reset and account lock/unlock**. | Owner |
 | ~~NFR-SEC-06~~ | *(Customer QR token — **DEFERRED**.)* | — |
-| ~~NFR-SEC-04~~ | *(**GAP — no backend re-auth handler for elevated operations exists in v2.** Sensitive operations (discount override, payment soft-delete) use standard permission checks only. The FE has manager re-auth UX fields (`CancelTicketModal`) but no backend endpoint validates re-login credentials.)* | Cashier, Manager |
+| NFR-SEC-04 | Sensitive operations (cancel a whole ticket, payment soft-delete, discount override) shall **record which manager is accountable**. **[DONE — scope corrected 2026-07-28. The product intent is an accountability record, NOT elevated-privilege re-authentication: the actor picks a manager from `GET /api/lookups/managers` (active, unlocked Owner/Manager) and the id is stored on `Ticket.ManagerStaffId` plus the AuditLog summary. Re-auth was never a requirement; the earlier FE username+password prompt was removed because it minted a real 12-hour manager JWT into the cashier's browser. Consequence accepted: the recorded name is *declared*, not *proven* — adequate for a single trusted-staff restaurant.]** | Cashier, Manager |
 | NFR-SEC-05 | All client-server communication shall be transmitted over **HTTPS**. **[NOTE — `Program.cs` does not call `app.UseHttpsRedirection()` or configure HSTS in v2. May be handled at the reverse-proxy / infrastructure level, but application-side enforcement is absent.]** | All |
 
 ## B.3. Auditability

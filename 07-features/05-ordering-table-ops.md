@@ -1391,6 +1391,14 @@ All FluentValidation rules extracted from validator classes.
 | CancellationReasonId > 0 | `CancelTicket.Validator` | `.GreaterThan(0)` |
 | CancellationNote: max 500 chars | `CancelTicket.Validator` | `.MaximumLength(500)` |
 
+**`ManagerStaffId` is an accountability record, not an authorization gate** (2026-07-28). The client
+picks a manager from `GET /api/lookups/managers` (active + unlocked Owner/Manager, returns only
+`{id, fullName, roleCode}`); the handler re-checks that predicate and stores the id on the ticket plus
+the AuditLog summary (`approved by: <name>`). The staff member's own permission still governs whether
+the cancel is allowed at all. There is **no password re-entry** — the earlier FE username+password
+prompt was removed because it called `POST /api/auth/login`, which minted a real 12-hour manager JWT
+into the cashier's browser. Trade-off accepted: the recorded manager is *declared*, not *proven*.
+
 ### 15.8 AcquireTableLock (`AcquireTableLock.cs`)
 
 | Rule | Location | Code |
@@ -1446,7 +1454,7 @@ All FE components are in the `Operations-Management-System-FE` React/Vite projec
 | Quick Open Ticket | `components/QuickOpenTicketModal/QuickOpenTicketModal.tsx` | `cashierTicketService` | Guest count, notes input |
 | Set Menu Selection | `components/SetMenuModal/SetMenuModal.tsx` | `cashierMenuService` | Component list, choice category picker with per-modifier constraints |
 | Cancel Order Items | `components/CancelOrderModal/CancelOrderModal.tsx` | `cashierTicketService` | Item picker with per-item qty adjust, reason selector |
-| Cancel Ticket | `components/CancelTicketModal/CancelTicketModal.tsx` | `cashierTicketService` | Manager validation, reason/note input |
+| Cancel Ticket | `components/CancelTicketModal/CancelTicketModal.tsx` | `cashierTicketService`, `managerStore` | Accountable-manager picker (dropdown), reason/note input |
 | Merge Ticket | `components/MergeTicketModal/` | `cashierTicketService` | Source/dest ticket picker (MergeTicketPickerStrip), confirmation with totals (MergeTicketConfirmModal) |
 | Split Ticket | `components/SplitTicketModal/` | `cashierTicketService` | Item picker with qty adjust (SplitTicketPickerStrip), destination picker (SplitTicketEditor) |
 | Table Action Menu | `components/TableActionMenu/TableActionMenu.tsx` | — | Context menu on table tile: Open, Transfer, Merge, Split, Close, Cancel |
