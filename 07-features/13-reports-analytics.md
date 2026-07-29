@@ -100,15 +100,16 @@ public sealed record Query(ReportFilter Filter, string? GroupBy = "day") : IQuer
 
 #### Query logic (lines 50-181)
 
-1. **Filter invoices**: `db.TicketInvoices.Where(ClosedAt in [from, to])` + optional CounterId/AreaId/ShiftId
-2. **Payments**: resolved from `db.TicketPaymentDetails` via matching `TicketId`s, status=SUCCESS
+1. **Filter invoices**: `db.TicketInvoices.Where(ClosedAt in [from, to])` + optional CounterId/AreaId/ShiftId, via the reusable `FilteredInvoices(from, to)` local function
+2. **Payments**: resolved from `db.TicketPaymentDetails` (status=SUCCESS), with `PaymentMethod.Code` projected via an explicit `Join` to `db.PaymentMethods` — **no lazy-loading, no `Include`** (lazy proxies are off, so reading `p.PaymentMethod.Code` on a cold DbContext would NRE)
 3. **Items sold**: sum of `TicketInvoiceLine.Quantity` for matching invoices
-4. **Cancelled items**: queried from `db.OrderItems` with `Status == OrderItemStatus.Cancelled` in date range
-5. **Open tickets**: count of `Tickets.Where(Status == Open)` (not date-filtered — real-time)
-6. **Cancelled tickets**: count of `Tickets.Where(Status == Cancelled && CancelledAt in range)`
-7. **Comparison metrics**:
-   - `prevPeriodRevenue`: equal-length period immediately before FromDate
-   - `sameDowLastWeekRevenue`: same day-of-week, 7 days earlier
+4. **Cancelled items**: queried from `db.OrderItems` with `Status == OrderItemStatus.Cancelled` in date range — used only for `CancelledItemCount` (row count) and `CancellationRate` (cancelled **quantity** ÷ (sold + cancelled quantity)). **Not** used for refund amount.
+5. **Refund amount**: `Σ TicketInvoice.RefundAmount` over the filtered invoices — the real refund recorded on the immutable bill. Cancelling a PENDING item removes it from the bill via recompute (CLAUDE.md §24); it does not refund money, so cancelled-item `LineTotal` is **not** a refund source.
+6. **Open tickets**: count of `Tickets.Where(Status == Open)` (not date-filtered — real-time)
+7. **Cancelled tickets**: count of `Tickets.Where(Status == Cancelled && CancelledAt in range)`
+8. **Comparison metrics** — all three run through `FilteredInvoices(...)` so they honour the same counter/area/shift filter as the base period (never a filtered period vs an unfiltered baseline):
+   - `prevPeriodRevenue`: **equal-length** period immediately before FromDate (full span `to − from`, not half)
+   - `sameDowLastWeekRevenue`: same window shifted 7 days earlier
    - `thirtyDayAvgRevenue`: average daily revenue over last 30 days, scaled by current bill count
 
 #### Response
@@ -188,6 +189,10 @@ public sealed record SummaryRow(
     decimal TotalPaid, decimal AverageBill);
 ```
 
+**Summary is over the whole filtered set, not the current page** — revenue/discount/paid totals are aggregated in SQL (`query.GroupBy(_ => 1).Select(...)`) **before** `Skip/Take`, so paging never changes the summary numbers.
+
+**Header names**: `TicketInvoice` snapshots only `CounterId`/`AreaId`/`ShiftId`, so `AreaName`/`CounterName`/`ShiftName` are resolved with per-page lookup dictionaries against `Counters`/`Areas`/`Shifts` (previously returned empty strings). `PaymentMethods` is the distinct `PaymentMethod.Code` set, projected via `Join` (no `Include`). `Status` is always `"CLOSED"` (invoices exist only for closed tickets).
+
 **Drill-down**: Row click in DetailedRevenueTab navigates to Tab Index 2 (Item Sales Detail) with `ticketId` set — `WinReports.tsx:105-108`.
 
 ---
@@ -241,7 +246,7 @@ public sealed record Query(ReportFilter Filter) : IQuery<IReadOnlyList<Response>
 
 #### Query logic (lines 19-66)
 1. Load `TicketInvoiceLines` filtered by date range + CounterId/AreaId, `.Include(l => l.TicketInvoice)`
-2. Collect distinct `ItemId`s -> query `ItemCategories` with `.Include(ic => ic.Category)` for item-to-category mapping
+2. Collect distinct `ItemId`s -> query `ItemCategories` with `.Include(ic => ic.Category).ThenInclude(c => c.Parent)` for item-to-category mapping (the `ThenInclude` is required — `ParentCategoryName` reads `Category.Parent.Name`, which is null without it)
 3. Each item may belong to multiple categories; the handler takes the **first** `Category` from the lookup (deterministic via `GroupBy().First()`)
 4. Group lines by category -> aggregate quantity, revenue, discount
 5. Order by `TotalRevenue` descending
@@ -254,7 +259,7 @@ public sealed record Response(
     decimal TotalQuantity, decimal TotalRevenue, decimal TotalDiscount);
 ```
 
-**Limitation**: Items without a category mapping fall under `CategoryId = 0` / `"Uncategorized"`. No ParentCategoryName for unclassified items.
+**Limitation**: Items without a category mapping fall under `CategoryId = 0` / `"Uncategorized"` (which has no parent). Classified categories now return `ParentCategoryName` correctly.
 
 ---
 
@@ -276,7 +281,7 @@ public sealed record Query(ReportFilter Filter, int TopN = 10,
 #### Query logic (lines 19-57)
 1. Group `TicketInvoiceLines` by `(ItemId, ItemCode, ItemName)` in date range
 2. Compute `grandTotal` as sum of all items' revenue
-3. Sort descending by `TotalQty` (when `By == "qty"`) or `TotalRev` (default)
+3. Sort descending by `TotalQty` (when `By` is `"quantity"` or the legacy `"qty"` — the FE sends `"quantity"`) or `TotalRev` (default)
 4. Take `TopN`, assign rank, compute `PercentageOfTotal = itemRevenue / grandTotal * 100`
 
 #### Response
@@ -293,7 +298,7 @@ public sealed record Response(
 
 ### 3.6 Item Sales Detail
 
-- **Endpoint**: `GET /api/reports/items/detail?fromDate=&toDate=&categoryId=&counterId=&areaId=&ticketId=&pageNumber=&pageSize=`
+- **Endpoint**: `GET /api/reports/items/detail?fromDate=&toDate=&counterId=&areaId=&ticketId=&pageNumber=&pageSize=` (no `categoryId` — bills are shown whole, so an item-level category filter would still list every line of a matched bill; the param was dropped rather than left declared-but-ignored)
 - **File**: `Rpom.Api/Endpoints/Erp/Reports/ItemSalesDetailEndpoint.cs` (lines 1-31)
 - **Permission**: `Permissions.ReportItemConsumption`
 - **Handler**: `Rpom.Application/Reports/ItemSalesDetail/ItemSalesDetail.cs` (lines 1-93)
@@ -342,6 +347,8 @@ public sealed record SummaryRow(
     int TotalBills, int TotalItems, decimal TotalQuantity,
     decimal TotalRevenue, decimal TotalDiscount, decimal TotalPaid);
 ```
+
+**Summary is over the whole filtered set, not the current page** — invoice totals and line totals (`TotalItems`, `TotalQuantity`) are aggregated in SQL before `Skip/Take`.
 
 **Note**: `Modifiers` field is `null` in current implementation (line 80) — modifier details are a v2 feature.
 
@@ -572,8 +579,8 @@ public interface IReportExportService
 - `PaymentMethod.Code` is either "CASH" or "QR" (2 payment methods)
 
 **OrderItem** — `Rpom.Domain/Sales/OrderItem.cs` (lines 1-122)
-- Used by Revenue Report for cancelled items count + refund amount
-- `Status == OrderItemStatus.Cancelled`, `LineTotal` for refund amount
+- Used by Revenue Report only for cancellation stats — `CancelledItemCount` (count of `Status == OrderItemStatus.Cancelled` rows) and `CancellationRate` (cancelled `Quantity` ÷ (sold + cancelled `Quantity`))
+- **Not** a refund source. Refund amount = `Σ TicketInvoice.RefundAmount` (see §3.1). `PaymentMethod.Code` is read via an explicit `Join`, never lazy-loaded (lazy proxies are off)
 
 **ItemStock** — `Rpom.Domain/Inventory/ItemStock.cs` (lines 1-31)
 - 1:0..1 with Item (only for `IsStockable=true` items)

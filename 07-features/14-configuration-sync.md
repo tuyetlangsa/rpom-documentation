@@ -1,5 +1,9 @@
 # Feature: Configuration & Sync
 
+- **Version:** 1.1
+- **Last updated:** 2026-07-29
+- **Status:** Backend DONE (full CRUD + bump rules + seeder). Domain Version Sync DONE (6 scopes, polling). **Config UI (NextERP `WinConfig`)** NOT BUILT — subsystem registered with `win: null`; admin changes ConfigValues via API directly or future ERP window. `UpdateConfigValue` does not bump CONFIG scope (known gap). Staff Scheduling config: DONE (entities + tables migrated 2026-07-20).
+
 ## 1. Overview
 
 The Configuration & Sync feature provides two capabilities:
@@ -502,7 +506,7 @@ All known codes, grouped by domain:
 ### Email / SMTP (NUMBER)
 - `email.smtp_port` — SMTP port (587)
 
-### Staff Scheduling (NUMBER) — ⚠️ WIP: entities + config seeded, DB tables not yet migrated (design-history only, see `06-design-history/specs/2026-07-13-staff-scheduling-design.md`)
+### Staff Scheduling (NUMBER) — ✅ DONE: entities + config seeded, DB tables migrated (2026-07-20), full scheduling subsystem operational (see `06-design-history/specs/2026-07-13-staff-scheduling-design.md`)
 - `schedule.max_shifts_per_day` — max shifts per employee per day, C1 (1)
 - `schedule.max_hours_per_week` — weekly hours cap per employee, hard constraint C2 (48)
 - `schedule.max_consecutive_work_days` — max consecutive working days, C3 (6)
@@ -512,7 +516,7 @@ All known codes, grouped by domain:
 - `schedule.swap_request_lead_time_hours` — swap must be raised ≥ this many hours before the earliest shift (24)
 - `schedule.swap_escalation_lead_time_hours` — escalation scan window (hours) before the earliest shift (24)
 
-### Staff Scheduling (TEXT) — ⚠️ WIP (see above)
+### Staff Scheduling (TEXT) — ✅ DONE (see above)
 - `schedule.auto_generate_run_at` — when the job drafts next week: `DOW HH:mm` (`MON 00:00`)
 - `schedule.auto_publish_deadline` — auto-publish deadline for next-week draft: `DOW HH:mm` (`SAT 18:00`)
 

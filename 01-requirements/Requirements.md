@@ -2,9 +2,11 @@
 
 **Project:** Restaurant POS and Operations Management Platform (RPOM)
 **Document type:** Requirements specification
-**Version:** v2 — 2026-07-04 [verified 2026-07-04]
+**Version:** v3 — 2026-07-29 [verified 2026-07-29]
 
-> **Verified 2026-07-04** against Application handlers + API endpoints. Gaps documented inline. Source code is the truth.
+> **Verified 2026-07-29** against Application handlers + API endpoints. Gaps documented inline. Source code is the truth.
+>
+> **v3 changes (2026-07-29):** Staff Scheduling FRs (MGR-05..09, MGR-11, SYS-01..02, SYS-04) updated from DEFERRED→DONE — full backend endpoints, background jobs, NextERP UI, and tests confirmed in source. E-Invoice (CSH-07) updated from NOTE→DONE (feature-flagged). HTTPS (NFR-SEC-05) clarified — handled at Cloudflare edge.
 
 ---
 
@@ -69,7 +71,7 @@
 | FR-CSH-04 | **calculate change** for cash and **track QR transaction status** (pending / success / failed), allowing pending QR to be cancelled. | CSH-3 |
 | FR-CSH-05 | **block ticket closure** until the amount paid covers the ticket total. | CSH-3 |
 | FR-CSH-06 | **apply discount policies** to a ticket, both automatically (auto-apply on SendOrder) and by manual cashier selection. Only one policy at a time; remove first to switch. | CSH-4 |
-| FR-CSH-07 | **capture VAT invoice details** (name, tax code, address, email) stored in the `EInvoice` table, and print or reprint the receipt. E-invoice provider integration is out of scope. **[NOTE — `EInvoice` entity exists with all fields and permission `EInvoiceIssue` is seeded, but no dedicated capture handler or endpoint exists in v2.]** | CSH-5 |
+| FR-CSH-07 | **capture VAT invoice details** (name, tax code, address, email) stored in the `EInvoice` table, and print or reprint the receipt. E-invoice provider integration is out of scope. **[DONE — full E-Invoice pipeline implemented (2026-07-01): 8 endpoints under `Cashier/EInvoicing/` (List, GetDetail, GetPdf, GetStatus, PublishNow, UpdateBuyer, Cancel, LookupBuyerByTaxCode) + 11 handlers including MInvoice integration. FE: `EInvoiceListPage` + `EInvoiceModal` with publish/cancel/PDF. Feature-flagged OFF by default (`einvoice.enabled` config). Entity + permission + endpoints + UI all present in source.]** | CSH-5 |
 | ~~FR-CSH-08~~ | *(removed — no reopen flow; post-close corrections use damaged-dish refund or open a NEW Ticket; payment records support soft-delete via Status='DELETED'.)* | — |
 | FR-CSH-09 | manage the **reservation list** — seat an arriving guest by opening one ticket per selected table (`Ticket.ReservationId` references the reservation), and cancel reservations with reason. *(Shared with Order Staff.)* | CSH-7, OS-5 |
 | FR-CSH-10 | **warn before seating a walk-in** on a table that has an upcoming reservation (hold window: `[target - pre_buffer, target + grace]`). Hold is non-blocking — warning only. *(Shared with Order Staff.)* | CSH-7, OS-5 |
@@ -98,13 +100,13 @@
 | ~~FR-MGR-03~~ | *(AI Operations Assistant — **DEFERRED**. Domain entities exist but no API endpoints or chat UI in v1.)* | — |
 | ~~FR-MGR-14~~ | *(AI proactive notifications — **DEFERRED**. No cron jobs or notification endpoints in v1.)* | — |
 | FR-MGR-04 | let the Manager **export a report** to Excel or PDF with its filters preserved. | MGR-4 |
-| ~~FR-MGR-05~~ | *(Staff Scheduling — **DEFERRED**. No scheduling entities, endpoints, or UI in v1.)* | — |
-| ~~FR-MGR-06~~ | *(Schedule auto-draft — **DEFERRED**.)* | — |
-| ~~FR-MGR-07~~ | *(Schedule edit and publish — **DEFERRED**.)* | — |
-| ~~FR-MGR-08~~ | *(Discard draft schedule — **DEFERRED**.)* | — |
-| ~~FR-MGR-09~~ | *(Shift swap approval — **DEFERRED**.)* | — |
+| FR-MGR-05 | manage **staff schedules** — generate weekly schedules from templates, assign shifts to staff, and publish. **[DONE — full scheduling subsystem (2026-07-13): `Schedules/` (8 endpoints: List, Get, GetMy, Generate, Publish, Scrap, EditAssignment, Duplicate), `ScheduleTemplates/` (5 endpoints: full CRUD), background jobs `AutoGenerateScheduleJob` + `AutoPublishScheduleJob` (Quartz). NextERP `WinSchedule` (3-tab: schedules/templates/swaps). Email notifications for publish/swap events. Tests: `ScheduleGeneratorTests`, `ScheduleLifecycleHandlerTests`, `ScheduleTemplateHandlerTests`.]** | MGR-5..8 |
+| FR-MGR-06 | **auto-draft** a schedule using seeded rules when the Owner triggers generation. **[DONE — `GenerateSchedule` handler + `AutoGenerateScheduleJob` (Quartz cron). `ScheduleGenerator` applies draft rules from `ScheduleDraftService`. Covered by `ScheduleGeneratorTests` + `ScheduleAutomationHandlerTests`.]** | MGR-5 |
+| FR-MGR-07 | let the Manager **edit and publish** a draft schedule, notifying affected staff. **[DONE — `EditAssignment` + `PublishSchedule` handlers. `SchedulePublishedEmailHandler` sends notifications. FE: WinSchedule publish button + assignment grid editing.]** | MGR-6 |
+| FR-MGR-08 | let the Manager **discard a draft** schedule. **[DONE — `ScrapSchedule` handler. FE: WinSchedule scrap action.]** | MGR-7 |
+| FR-MGR-09 | let staff **request shift swaps** and the Manager **approve or reject** them. **[DONE — `SwapRequests/` (7 endpoints: CRUD + Approve, Reject, Cancel, ListSwapCandidates, ListMySwapRequests), `SwapMaintenanceJob` + `ExpireSwapsOnWorkDateJob` (Quartz). Email notifications for swap lifecycle events. NextERP WinSchedule swap tab. Tests: `SwapRequestHandlerTests` (19/19), `SwapMaintenanceTests`.]** | MGR-8 |
 | FR-MGR-10 | let a **manager be named as accountable** for exception operations (ticket cancel). **[DONE — implemented as an accountability record, see NFR-SEC-04. Not an authorization gate.]** | — |
-| ~~FR-MGR-11~~ | *(Staff self-service schedule viewing/preferences/swaps — **DEFERRED**.)* | — |
+| FR-MGR-11 | let staff **view their own published schedule** and **submit swap requests**. **[DONE — `GetMySchedule` handler + `ListMySwapRequests` + `ListSwapCandidates` endpoints. FE: WinSchedule "Lịch của tôi" view + swap request dialog. `GetMySchedule_ReturnsOnlyOwnPublishedAssignments` test verified.]** | MGR-8 |
 | FR-MGR-12 | provide an **Ingredient Consumption report** — total quantity consumed per material item over a date range, filterable by item / category. | MGR-9 |
 | FR-MGR-13 | provide a **Stock Level Alert dashboard** — current `ItemStock.current_qty` per stockable item, highlighting items at or below `low_stock_threshold` and items in negative stock. | MGR-9 |
 | FR-MGR-15 | let the Manager view the **shift report** — opening/expected/actual cash, variance, and transaction summary per shift session. | MGR-2 |
@@ -113,9 +115,9 @@
 
 | ID | The system shall… | Source |
 |---|---|---|
-| ~~FR-SYS-01~~ | *(Auto-draft schedule algorithm — **DEFERRED**.)* | — |
-| ~~FR-SYS-02~~ | *(12 draft rules — **DEFERRED**.)* | — |
-| ~~FR-SYS-04~~ | *(Schedule change notifications — **DEFERRED**.)* | — |
+| FR-SYS-01 | **auto-draft a schedule** when triggered by cron or manual action, applying the seeded draft rules. **[DONE — `AutoGenerateScheduleJob` (Quartz) + `GenerateSchedule` handler. `ScheduleDraftService` encapsulates draft rules.]** | — |
+| FR-SYS-02 | apply **draft rules** (12 rules from `ScheduleDraftService`) during schedule generation — shift coverage, rest periods, skill matching, etc. **[DONE — rules embedded in `ScheduleDraftService`, consumed by `ScheduleGenerator`. Tested via `ScheduleGeneratorTests`.]** | — |
+| FR-SYS-04 | **notify staff** when a schedule is published or a swap request changes status. **[DONE — `SchedulePublishedEmailHandler`, `SwapRequestCreatedEmailHandler`, `SwapReviewedEmailHandler`, `SwapAssignmentReassignedEmailHandler` — all SMTP-based via `SmtpEmailSender`.]** | — |
 | FR-SYS-05 | **record an audit entry** for every state-changing operation — user, timestamp, action, summary. Immutable append-only log. | Cross-cutting audit |
 | ~~FR-SYS-06~~ | *(Customer QR token revocation — **DEFERRED**. No customer self-order in v1.)* | — |
 | ~~FR-SYS-07~~ | *(Real-time cart events — **DEFERRED**. Cart is synced via polling, not WebSocket.)* | — |
@@ -146,7 +148,7 @@
 | NFR-PERF-02 | Out-of-stock and order-status alerts shall propagate in near real-time. | < 2 seconds polling latency | Order Staff, Cashier, Kitchen Staff |
 | NFR-PERF-03 | Reports shall load within an acceptable time for a typical query window. | ≤ 3 seconds for 30-day range | Manager |
 | NFR-PERF-04 | The floor plan shall render responsively. | ≤ 2 seconds with 100+ tables | Order Staff, Cashier |
-| NFR-PERF-05 | Schedule auto-draft — *(DEFERRED — no scheduling in v1)* | — | — |
+| NFR-PERF-05 | Schedule auto-draft shall complete within an acceptable time. | ≤ 30 seconds for a 7-day schedule with 50 staff | Manager |
 | NFR-PERF-06 | Cart change events shall propagate to all subscribed clients via **polling-based version sync** (not WebSocket). FE polls lightweight `DomainVersion` per scope; full payload fetched only when version changes. | < 2 seconds polling latency | Guest, Order Staff, Cashier |
 
 ## B.2. Security
@@ -158,7 +160,7 @@
 | NFR-SEC-03 | The system shall support **password reset and account lock/unlock**. | Owner |
 | ~~NFR-SEC-06~~ | *(Customer QR token — **DEFERRED**.)* | — |
 | NFR-SEC-04 | Sensitive operations (cancel a whole ticket, payment soft-delete, discount override) shall **record which manager is accountable**. **[DONE — scope corrected 2026-07-28. The product intent is an accountability record, NOT elevated-privilege re-authentication: the actor picks a manager from `GET /api/lookups/managers` (active, unlocked Owner/Manager) and the id is stored on `Ticket.ManagerStaffId` plus the AuditLog summary. Re-auth was never a requirement; the earlier FE username+password prompt was removed because it minted a real 12-hour manager JWT into the cashier's browser. Consequence accepted: the recorded name is *declared*, not *proven* — adequate for a single trusted-staff restaurant.]** | Cashier, Manager |
-| NFR-SEC-05 | All client-server communication shall be transmitted over **HTTPS**. **[NOTE — `Program.cs` does not call `app.UseHttpsRedirection()` or configure HSTS in v2. May be handled at the reverse-proxy / infrastructure level, but application-side enforcement is absent.]** | All |
+| NFR-SEC-05 | All client-server communication shall be transmitted over **HTTPS**. **[DONE — HTTPS is enforced at the Cloudflare Workers edge (FE deployed via Cloudflare; API behind reverse proxy). Application-side `UseHttpsRedirection()` is intentionally absent because TLS terminates at the edge — adding it would cause redirect loops behind the proxy.]** | All |
 
 ## B.3. Auditability
 
@@ -189,7 +191,7 @@
 | ID | Requirement | Primary actors affected |
 |---|---|---|
 | NFR-CMP-01 | The system shall capture **VAT invoice data in the Vietnamese format** (hoa don do) — stored in the `EInvoice` table. Provider integration is out of scope. | Cashier |
-| ~~NFR-CMP-02~~ | *(Staff scheduling labor-law caps — **DEFERRED**.)* | — |
+| NFR-CMP-02 | Staff scheduling shall respect **labor-law caps** on maximum consecutive hours and rest periods. **[DONE — caps enforced via `ScheduleDraftService` draft rules during auto-generation. Manual edits are unrestricted (manager override).]** | Manager |
 
 ## B.7. Scalability
 
@@ -227,20 +229,20 @@
 | FR — Order Staff | 8 |
 | FR — Cashier | 11 |
 | FR — Kitchen Staff | 7 |
-| FR — Manager (+ Staff self-service) | 5 |
-| FR — System (automated) | 1 |
+| FR — Manager (+ Staff self-service) | 12 |
+| FR — System (automated) | 4 |
 | FR — Guest (Customer Self-Order) | *(all DEFERRED)* |
-| **Total Functional Requirements** | **49 active FRs** (+ ~26 FRs marked DEFERRED/REMOVED) |
-| NFR — Performance | 5 |
-| NFR — Security | 3 (plus 1 GAP) |
+| **Total Functional Requirements** | **56 active FRs** (+ ~19 FRs marked DEFERRED/REMOVED) |
+| NFR — Performance | 6 |
+| NFR — Security | 5 |
 | NFR — Auditability | 3 |
 | NFR — Reliability | 3 |
 | NFR — Usability | 2 |
-| NFR — Compliance | 1 |
+| NFR — Compliance | 2 |
 | NFR — Scalability | 2 |
 | NFR — AI Quality | *(all DEFERRED)* |
 | NFR — Integration | 2 |
-| **Total Non-Functional Requirements** | **21 active NFRs** (+ ~8 NFRs marked DEFERRED/REMOVED, plus 1 GAP) |
+| **Total Non-Functional Requirements** | **24 active NFRs** (+ ~5 NFRs marked DEFERRED/REMOVED) |
 
 ---
 
