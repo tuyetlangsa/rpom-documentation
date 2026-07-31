@@ -16,9 +16,13 @@ its own, so `GetMenu` reports it available however little beef is left; the shor
 when the waiter presses *send*, and then `SendOrder` rejects the **whole cart** — the five unrelated
 dishes on it included. Guest and waiter have already done the work by that point.
 
-`ItemAreaLock` is the one signal `GetMenu` does read. Locking a dish *before* the floor is reached is
-therefore the only way to keep it off the menu instead of failing at send time, which is what this
-feature automates.
+The kitchen does get a warning — an amber "Sắp hết" badge on the KDS ingredient panel — but it fires
+at `CurrentQty <= threshold`, which is the same line that blocks orders, and only for whoever happens
+to be looking at that panel. Noticing it and deciding which dishes to lock is today's manual step.
+
+`ItemAreaLock` is the one stock-related signal `GetMenu` does read. Locking a dish *before* the floor
+is reached is therefore the only way to keep it off the menu rather than failing at send time — and
+turning that late badge into an early, reasoned decision is what this feature automates.
 
 **Key characteristics:**
 - **AI-driven analysis** — AI does everything from prediction to recommendation (no rule-based pre-filter)
@@ -48,7 +52,9 @@ feature automates.
 | `StockMovement` | Append-only ledger: STOCK_IN, ADJUST_IN, ADJUST_OUT, DEDUCT, RETURN_IN |
 | `BomLine` | Recipe: SellableItemId → MaterialItemId + Quantity |
 | `Item.LowStockThreshold` | **Safety floor, enforced only at send time.** `SendOrder` refuses the *entire* cart — not just the offending dish — when any BOM material's available quantity falls below it (`SendOrder.cs:130-143`). It is `?? 0` when unset, so an ingredient with no threshold simply blocks at zero. Usable stock is `CurrentQty − (LowStockThreshold ?? 0)`. |
-| `GetMenu` availability | **Does not use the threshold at all.** A dish shows as unavailable only when its *own* `CurrentQty − ReservedQty <= 0` (`GetMenu.cs:198`), and 262 of 288 sellable dishes are non-stockable, so they always read as available no matter what their ingredients look like. The only signal that reaches the menu is `ItemAreaLock` (`GetMenu.cs:204`). |
+| KDS ingredient panel | **Passive warning.** Kitchen staff see an amber "Sắp hết" badge when `CurrentQty <= threshold` (`kitchenService.ts:2051`, `IngredientPanel.tsx:138`). This is the existing manual trigger: someone notices the badge and decides to lock. It warns only whoever is looking at that panel, and it appears at the point orders are *already* being blocked. |
+| Stock reports | **Filter.** `GetStockDashboard.cs:71` and `GetStockableItems.cs:72` filter on `CurrentQty <= threshold` for `?lowStock=true`; `StockAlertReport.cs:48` classifies rows `LOW` / `OK` / `NEGATIVE`. Reporting only — nothing acts on it. |
+| `GetMenu` availability | **Does not use the threshold at all.** A dish reads as unavailable only when its *own* `CurrentQty − ReservedQty <= 0` (`GetMenu.cs:198`), and 262 of 288 sellable dishes are non-stockable, so they always read available no matter what their ingredients look like. The only stock-related signal that reaches the menu is `ItemAreaLock` (`GetMenu.cs:204`). |
 
 ### 2.3 AI Infrastructure (Exists, Unbuilt)
 
