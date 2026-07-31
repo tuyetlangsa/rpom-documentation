@@ -1,3 +1,7 @@
+> **⛔ SUPERSEDED (2026-07-31)** — this plan implements the v1 architecture, which was replaced by
+> [`../specs/2026-07-31-ai-lock-suggestion-design.md`](../specs/2026-07-31-ai-lock-suggestion-design.md)
+> (OR→LLM). A new plan must be written from that spec. Do not implement from this file.
+
 # AI Lock Suggestion Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

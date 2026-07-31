@@ -1,3 +1,8 @@
+> **⛔ SUPERSEDED (2026-07-31)** — replaced in full by
+> [`2026-07-31-ai-lock-suggestion-design.md`](2026-07-31-ai-lock-suggestion-design.md) (v2, OR→LLM).
+> The architecture below ("AI does everything, no rule-based pre-filter") was dropped after research
+> review; do not implement from this file. Kept for design history only.
+
 # AI Lock Suggestion — Spec
 
 **Date:** 2026-07-31
