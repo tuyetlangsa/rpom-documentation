@@ -179,20 +179,54 @@ All tools are read-only. Each returns enriched data (raw + context) for AI reaso
 
 #### Tool 1: `getIngredientStatus(ingredientId?)`
 
-Get current stock status for ingredients. Returns items with CurrentQty, LowStockThreshold, consumption rates (7-day average), and predicted stockout time.
+Get current stock status for ingredients, with a stockout time that follows the **hour-of-day demand
+curve** rather than a flat average.
 
 ```yaml
 returns:
   ingredients: [{
     item_id, item_name, base_unit,
     current_qty, low_threshold,
-    consumption_rate_per_hour,
-    consumption_rate_per_day,
-    predicted_stockout_at,
-    days_remaining,
+
+    # flat baseline — kept for the rule-based arm and for sanity-checking
+    consumption_rate_per_day,        # 30d mean
+    consumption_rate_per_hour_flat,  # per_day / operating_hours
+
+    # hour-of-day profile, the basis of the real prediction
+    hourly_profile: [               # 24 entries, index = hour 0..23
+      { hour, avg_qty_consumed, sample_days }
+    ],
+    consumption_rate_next_hour,      # what the CURRENT hour actually consumes
+
+    predicted_stockout_at,           # walked hour by hour, see below
+    hours_remaining,
+    stockout_before_shift_end: bool, # the question that actually matters
     affected_dishes_count
   }]
 ```
+
+**How `predicted_stockout_at` is computed.** `StockMovement` rows of type `DEDUCT` carry a timestamp,
+so grouping the last 30 days by `hour(CreatedAt)` yields an average consumption per hour of the day.
+The prediction then walks forward from now, subtracting that hour's own rate, until stock reaches
+zero:
+
+```
+remaining = current_qty
+t         = now
+while remaining > 0 and t < now + 48h:
+    remaining -= hourly_profile[hour_of(t)].avg_qty_consumed
+    t += 1 hour
+predicted_stockout_at = t
+```
+
+This is what makes the KDS claim in §8.2 ("có tính giờ cao điểm") true. A flat average would put beef
+running out overnight; the hourly walk knows the 11:00-13:00 lunch block burns several times what
+15:00 does, and moves the stockout into the lunch service where it actually happens.
+
+**Fallback when there is not enough history.** An hour with `sample_days < 3` is not trustworthy — use
+`consumption_rate_per_hour_flat` for that hour instead and set `sample_days` so the model can see the
+estimate is thin. With no `DEDUCT` history at all the tool returns `predicted_stockout_at: null`
+rather than a fabricated time, and the AI must say it cannot predict yet.
 
 #### Tool 2: `getAffectedItems(ingredientId)`
 
@@ -305,25 +339,34 @@ Trả về JSON:
 
 ### 5.4 AI Call Flow
 
+**The agent pulls data through tools; the job does not pre-load a dump.** Only a small opening
+message is composed, and the model decides what else it needs.
+
 ```
-1. Background job gathers raw data:
-   - All stockable materials (CurrentQty, Threshold, 7d consumption)
-   - All BOM relationships
-   - Sales data 30d (revenue + qty per item)
-   - Current context (time, day, shift, recent orders)
-   - Restaurant context prompt
+1. Job composes a SHORT opening message — no bulk data:
+   "Kiểm tra nguyên liệu sắp hết trong ca hiện tại và đề xuất khóa món."
 
-2. Compose message with all data → send to AI
+2. Tool-calling loop (max 8 round-trips, then give up → rule-based fallback):
+   AI → getCurrentContext()        // what shift, how long left
+   AI → getRestaurantContext()     // Owner's priorities
+   AI → getIngredientStatus()      // which ingredients are at risk
+   AI → getAffectedItems(id)       // only for the ingredients it flagged
+   AI → getItemRevenue / getItemPopularity / getConsumptionImpact
+       // only for the items that surfaced
 
-3. AI analyzes:
-   - Which ingredients at risk? (predicted stockout ≤ shift remaining)
-   - Which items affected? (via BOM)
-   - Which items to lock? (revenue ranking + consumption impact + context)
+3. AI returns { itemsToLock, reasoning }
 
-4. AI returns { itemsToLock, reasoning }
-
-5. Persist suggestion + trigger KDS notification
+4. Persist suggestion + trigger KDS notification
 ```
+
+**Why tool-calling rather than one prompt with everything.** Sending the full catalogue every run
+(~291 items, every BOM line, 30 days of sales ≈ 25-30k tokens) at 96 runs a day is roughly 86M input
+tokens a month — two orders of magnitude past a capstone budget, and most of it irrelevant to the two
+or three ingredients actually at risk. Tool-calling fetches only what the model asks for, and it is
+the same pattern the future AI Operations Assistant needs (§15).
+
+**Every tool call is logged to `AiToolCallLog`** — that table already exists and gives a replayable
+trace of what the model looked at before deciding.
 
 ---
 
@@ -335,31 +378,47 @@ Trả về JSON:
 
 ```
 StockAlertJob:
-  1. Gather ALL raw data (no filtering, no judgment)
-     - All stockable materials: CurrentQty, Threshold, 7d DEDUCT history
-     - All BOM relationships
-     - Sales data 30d
-     - Current context (time, day, shift)
-     - Restaurant context
+  1. Cheap guard — skip the run entirely when there is nothing to decide:
+     a. feature disabled                        → skip
+     b. no stockable material at/below its       → skip (no LLM call, no cost)
+        LowStockThreshold
+     c. an unreviewed suggestion (PENDING/READY) → skip
+        already exists for the same ingredient
 
-  2. Pass ALL data to AI Agent
+  2. Start the tool-calling loop (§5.4) — the AI pulls what it needs
 
-  3. AI analyzes and returns suggestion
+  3. AI returns suggestion
 
   4. Persist LockSuggestion + LockSuggestionItems
-     - Also run rule-based algorithm → persist as benchmark baseline
+     - Also run the rule-based algorithm → persist as benchmark baseline
 
   5. Status → READY (KDS can poll)
 ```
 
+**Deduplication (step 1c) matches on the ingredient set, not the header.** An unreviewed
+`PENDING`/`READY` suggestion blocks a new one when the ingredients now at risk **overlap** the
+distinct `PrimaryIngredientId` values already covered by it. Comparing only `TriggerIngredientId`
+would let a beef+prawn shortage raise a second banner as soon as prawn overtook beef in urgency.
+
+Without this, a 15-minute job re-raises the same shortage all through service while the kitchen is
+too busy to review — the banners pile up and staff stop reading any of them.
+
+An ingredient that is at risk **and not** covered by any open suggestion does raise a new one: that
+is a genuinely new problem, not a repeat.
+
 ### 6.2 Why AI Does Everything (No Rule-Based Pre-Filter)
 
-The AI receives raw data and makes ALL decisions:
-- Which ingredients are at risk? (AI considers consumption rate + context)
-- Which items to lock? (AI considers revenue + popularity + consumption impact + restaurant context)
-- Why? (AI explains reasoning)
+Every **judgement** belongs to the AI:
+- Which ingredients are actually at risk? (consumption rate + how much shift is left + context)
+- Which items to lock? (revenue + popularity + consumption impact + restaurant context)
+- Why? (the AI writes the reasoning)
 
-Rule-based algorithm runs ONLY as a benchmark baseline (not for filtering).
+The rule-based algorithm runs **only as a benchmark baseline**, never to filter what the AI sees.
+
+**The one thing the job decides by itself** is whether to run at all (§6.1 step 1): if no material
+sits at or below its `LowStockThreshold`, there is no question to ask and the job skips without
+calling the LLM. That is a cost guard, not a judgement about which item to lock — the threshold is a
+number the Owner already maintains on the item, not a heuristic invented here.
 
 ### 6.3 Configuration
 
@@ -377,7 +436,7 @@ Rule-based algorithm runs ONLY as a benchmark baseline (not for filtering).
 ```
 LockSuggestion
 ├── Id (PK, long)
-├── TriggerIngredientId (int, FK → Item)    // primary ingredient at risk
+├── TriggerIngredientId (int, FK → Item)    // MOST URGENT ingredient — headline + dedup key only
 ├── Status (string)                          // PENDING | READY | APPROVED | REJECTED | EXPIRED
 ├── AiReasoning (text?)                      // AI explanation (markdown, Vietnamese)
 ├── AiModelUsed (string?)                    // model identifier
@@ -388,6 +447,15 @@ LockSuggestion
 ├── ReviewedByStaffId (int?, FK → StaffAccount)
 └── ExpiresAt (datetime)                     // end of the raising shift; EXPIRED rows are kept
 ```
+
+**One suggestion may span several ingredients.** If beef and prawn both run low in the same run, the
+AI raises a single suggestion covering both — splitting it would hand the kitchen two banners for one
+decision. `TriggerIngredientId` therefore holds only the **most urgent** ingredient (earliest
+`predicted_stockout_at`), and exists for two narrow purposes: the banner headline ("Nguyên liệu sắp
+hết: Thịt bò") and the dedup key in §6.1.
+
+The authoritative set is `DISTINCT LockSuggestionItem.PrimaryIngredientId` — every consumer that
+needs "which ingredients does this suggestion concern" must read that, never the header field.
 
 ### 7.2 LockSuggestionItem (Lines)
 
@@ -499,6 +567,16 @@ handler resolves which areas serve the item, stamps `LockedByStaffId`, and bumps
 `FLOOR_PLAN` version scopes — without the bump the Order and Cashier screens keep offering a dish
 that is already locked.
 
+**A dish already locked by an ingredient lock counts as done, not as an error.** `LockItemArea`
+rejects such an item with `Item.LockedByIngredient` (`LockItemArea.cs:70-75`), because
+`LockIngredient` writes `ItemAreaLock` rows with `IsIngredientLock = true`. This collides with the
+feature constantly: the AI raises a suggestion about beef running low, the kitchen — reasonably —
+locks the ingredient itself, and the approval then arrives on dishes that are already locked.
+
+Approval therefore treats that specific failure as **success for that line** (`IsApproved = true`,
+note "đã khoá sẵn do nguyên liệu") and carries on with the remaining items. The goal was for the dish
+to stop being sold; it already has. Any other failure still aborts and surfaces the error.
+
 **Approval happens on the KDS only.** `LockItemArea` reads the kitchen station from the signed-in
 user (`ICurrentStaff.KitchenStationId`) and fails with `KitchenStation.NotSelected` when absent, so
 an ERP user with no station cannot approve. Consequently `ai_lock_suggestion:review` is granted to
@@ -559,15 +637,20 @@ AI suggestion generated
 
 ### 11.2 Metrics
 
-| Metric | Calculation | Expectation |
+| Metric | Calculation | What it tells us |
 |---|---|---|
-| Revenue preserved | Total revenue share of KEPT items | AI > Rule |
-| Staff agreement rate | % of AI suggestions approved | > 70% |
-| AI vs Rule divergence | % where AI differs from rule | Shows AI value-add |
-| Response time | AI latency | < 5s |
-| LLM cost | Token count × rate | Track monthly |
+| Revenue preserved | Total revenue share of KEPT items | Compare the AI and rule arms; report the gap and its sign |
+| Staff agreement rate | approve / (approve + reject) | How much the kitchen trusts the suggestion |
+| AI vs Rule divergence | % where AI differs from rule | Near 0% means the AI is adding nothing over the baseline |
+| Response time | AI latency | Must stay under 5s — a UX bound, not a prediction |
+| LLM cost | Token count × rate | Watch the trend; tool-calling keeps it bounded (§5.4) |
+
+No pass/fail threshold is set here — see §17 for why.
 
 ### 11.3 Benchmark Report (ERP)
+
+> **Illustrative layout only — every number below is invented.** Nothing here has been measured;
+> do not quote these figures as results.
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -623,7 +706,7 @@ Restaurant context is stored in `AiRestaurantContext` table (not ConfigValue).
 | `ItemStock` | Existing | Current stock levels |
 | `BomLine` | Existing | Recipe relationships |
 | `ItemAreaLock` | Existing | Lock applied on approve |
-| `IngredientLock` | Existing | Not used (this feature uses ItemAreaLock directly) |
+| `IngredientLock` | Existing | Not written by this feature, but it **blocks** it: dishes already locked via `LockIngredient` carry `ItemAreaLock.IsIngredientLock = true`, which `LockItemArea` refuses to re-lock. Approval treats that as already-done (§9.1). |
 
 ---
 
@@ -648,7 +731,7 @@ When the full AI Operations Assistant is built, this feature's tools become part
 |---|---|
 | Auto-lock (no human approval) | Risk of incorrect locks; human-in-loop is safer |
 | Unlock suggestions | User chose "suggest lock only" |
-| Cron-based trigger (periodic) | Replaced by shift-based prediction |
+| Event-driven trigger (fire the moment stock crosses the threshold) | V1 polls on a Quartz schedule (§6.1); reacting to each `StockMovement` is more responsive but needs debouncing to avoid a burst of suggestions during service |
 | Voice input | Not applicable |
 | Multi-language | Vietnamese only for capstone |
 | Predictive ML models | Uses rule-based consumption rate, not trained models |
