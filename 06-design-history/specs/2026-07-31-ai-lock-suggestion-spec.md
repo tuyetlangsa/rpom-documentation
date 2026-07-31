@@ -11,6 +11,15 @@
 
 AI Lock Suggestion is a proactive feature that monitors ingredient stock levels, predicts which ingredients will run out during the current shift, and uses an AI agent (Azure OpenAI GPT-4o, function calling) to recommend which menu items to lock. The AI analyzes inventory data, sales history, BOM relationships, and restaurant context to make informed, explainable recommendations.
 
+**The gap this closes.** Ingredient stock never reaches the menu. A cooked dish carries no stock of
+its own, so `GetMenu` reports it available however little beef is left; the shortage only surfaces
+when the waiter presses *send*, and then `SendOrder` rejects the **whole cart** — the five unrelated
+dishes on it included. Guest and waiter have already done the work by that point.
+
+`ItemAreaLock` is the one signal `GetMenu` does read. Locking a dish *before* the floor is reached is
+therefore the only way to keep it off the menu instead of failing at send time, which is what this
+feature automates.
+
 **Key characteristics:**
 - **AI-driven analysis** — AI does everything from prediction to recommendation (no rule-based pre-filter)
 - **Restaurant context-aware** — Owner writes a free-text "restaurant context prompt" that the AI uses for decision-making
@@ -38,7 +47,8 @@ AI Lock Suggestion is a proactive feature that monitors ingredient stock levels,
 | `ItemStock` | Materialized cache: CurrentQty, ReservedQty, LastMovementAt |
 | `StockMovement` | Append-only ledger: STOCK_IN, ADJUST_IN, ADJUST_OUT, DEDUCT, RETURN_IN |
 | `BomLine` | Recipe: SellableItemId → MaterialItemId + Quantity |
-| `Item.LowStockThreshold` | **Hard block floor.** `SendOrder` refuses the *entire* cart — not just the affected dish — when any material's available quantity falls below it (`SendOrder.cs:132-140`). Stock below this line is unsellable, so usable stock is `CurrentQty − LowStockThreshold`. |
+| `Item.LowStockThreshold` | **Safety floor, enforced only at send time.** `SendOrder` refuses the *entire* cart — not just the offending dish — when any BOM material's available quantity falls below it (`SendOrder.cs:130-143`). It is `?? 0` when unset, so an ingredient with no threshold simply blocks at zero. Usable stock is `CurrentQty − (LowStockThreshold ?? 0)`. |
+| `GetMenu` availability | **Does not use the threshold at all.** A dish shows as unavailable only when its *own* `CurrentQty − ReservedQty <= 0` (`GetMenu.cs:198`), and 262 of 288 sellable dishes are non-stockable, so they always read as available no matter what their ingredients look like. The only signal that reaches the menu is `ItemAreaLock` (`GetMenu.cs:204`). |
 
 ### 2.3 AI Infrastructure (Exists, Unbuilt)
 
@@ -201,7 +211,8 @@ returns:
     # ── present state (facts) ──────────────────────────────
     current_qty,
     low_threshold,
-    usable_qty,                   # current_qty − low_threshold: what can still be sold
+    block_floor,                  # low_threshold ?? 0 — where SendOrder starts rejecting
+    usable_qty,                   # current_qty − block_floor: what can still be sold
     affected_dishes_count,
 
     # ── observed history (facts, aggregated from DEDUCT rows) ──
@@ -225,10 +236,11 @@ grouping them by hour-of-day and by weekday is plain retrieval — a `GROUP BY`,
 gives the AI the two patterns it needs to reason with: lunch burns several times what 15:00 does, and
 Saturday does not look like Tuesday. What it does with them is its own inference.
 
-**`usable_qty` is the quantity that matters, not `current_qty`.** `LowStockThreshold` is a hard
-block — once available stock falls under it, `SendOrder` rejects the *entire* cart (§2.2). So the
-deadline worth predicting is reaching the threshold, which arrives well before running out. The tool
-surfaces `usable_qty` so the AI predicts against the right target.
+**`usable_qty` is the quantity that matters, not `current_qty`.** Once available stock falls under
+`block_floor`, `SendOrder` rejects the *entire* cart (§2.2). That is the deadline worth predicting,
+and it arrives before running out whenever a threshold is set. Only 3 of the seeded materials
+currently have one, so for the rest `block_floor` is 0 and the deadline is genuinely "runs out" — the
+tool states the floor explicitly rather than letting the AI assume a threshold exists.
 
 **Thin or missing history.** `sample_days` is reported per bucket so the AI can see which hours rest
 on one or two observations and discount them. When `history_days_available` is 0 the AI must say it
@@ -334,8 +346,9 @@ Quy tắc:
    - So sánh giờ hiện tại với consumption_by_hour_of_day (giờ cao điểm
      tiêu thụ gấp nhiều lần giờ vắng)
    - So sánh thứ hôm nay với consumption_by_day_of_week
-   - Mốc cần dự đoán là lúc chạm low_threshold (dùng usable_qty),
-     KHÔNG phải lúc về 0 — dưới ngưỡng là hệ thống chặn đơn
+   - Mốc cần dự đoán là lúc chạm block_floor (dùng usable_qty).
+     block_floor = low_threshold nếu có, ngược lại = 0.
+     Dưới mốc này SendOrder từ chối CẢ giỏ hàng, không riêng món đó
    - Nêu rõ CÁCH TÍNH trong reasoning để người đọc kiểm chứng được
 3. Nếu history_days_available = 0 hoặc sample_days quá thấp:
    nói thẳng "chưa đủ dữ liệu để dự đoán", KHÔNG bịa ra thời điểm
