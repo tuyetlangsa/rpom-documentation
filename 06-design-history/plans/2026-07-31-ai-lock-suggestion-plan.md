@@ -13,6 +13,31 @@
 ---
 
 
+
+## Rule — go through the API, never insert directly
+
+Any table this feature does not own is written **only** by sending its handler through MediatR (or by
+calling its HTTP endpoint from a script). Never `db.SomeTable.Add(...)` for another aggregate.
+
+A handler is not just an insert. `LockItemArea`, for example, also resolves which areas serve the
+item, stamps `LockedByStaffId`, writes the audit entry, and bumps the `MENU` + `FLOOR_PLAN` version
+scopes — miss that last one and the Order and Cashier screens keep selling a dish that is already
+locked. An earlier draft of this plan inserted `ItemAreaLock` rows by hand and lost all four, plus it
+filtered `AreaMenuCategory` by an `ItemId` column that does not exist.
+
+| Table | Owned by this feature? | How to write it |
+|---|---|---|
+| `LockSuggestion`, `LockSuggestionItem`, `LockSuggestionBenchmark`, `AiRestaurantContext` | yes | `db.X.Add(...)` in this feature's own handlers — normal CQRS |
+| `ItemAreaLock` | no | `sender.Send(new LockItemArea.Command(...))` |
+| `BomLine` | no | `POST /api/items/{itemId}/bom` |
+| `StockMovement`, `ItemStock` | no | `POST /api/stock-movements` — the service derives `ItemStock` itself |
+| `ItemUomConversion` | no | `POST /api/items/{itemId}/uom-conversions` |
+
+This applies to seeding the blocker data below as well: build it by calling the endpoints, not with
+raw INSERTs. Doing so exercises the validators, so the demo data cannot violate a rule the API would
+have rejected — which is exactly how three seed bugs reached the repo in July.
+
+
 ## ⛔ Blocker — the data this feature reads does not exist yet
 
 Verified against the dev database on 2026-07-31:
@@ -30,10 +55,17 @@ data, and the model will either invent numbers or return an empty suggestion. **
 and confirm a tool returns real figures before implementing the engine**, otherwise the whole feature
 is finished before anyone notices it has nothing to read.
 
-Needed, in order:
-1. `BomLine` rows for the sellable items that consume tracked ingredients.
-2. `ItemStock` rows with believable quantities and `LowStockThreshold` values.
-3. At least 7 days of `DEDUCT` `StockMovement` history, so a consumption rate can be computed at all.
+Needed, in order — each built through its API, per the rule above:
+1. **Recipes** — `POST /api/items/{itemId}/bom` for the sellable items that consume tracked
+   ingredients. Right now 232 items claim `HasRecipe = true` while none has a single line.
+2. **Opening stock** — `POST /api/stock-movements` with `STOCK_IN`; the service creates and maintains
+   the `ItemStock` row, so it must never be inserted by hand. Set `LowStockThreshold` on the items
+   through the item API.
+3. **Consumption history** — at least 7 days of `DEDUCT` movements, otherwise the consumption rate
+   has no data and every prediction is meaningless. These are normally produced by sending orders to
+   the kitchen, which is the most faithful way to generate them.
+
+Confirm a tool returns real figures before building the engine.
 
 
 ## File Structure

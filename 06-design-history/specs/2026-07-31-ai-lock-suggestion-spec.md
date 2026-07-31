@@ -494,7 +494,7 @@ AiRestaurantContext
 | Approve selected | `POST /api/kitchen/lock-suggestions/{id}/approve` + `{ itemIds }` | Locks only selected items |
 | Reject | `POST /api/kitchen/lock-suggestions/{id}/reject` | Status → REJECTED, no locks applied |
 
-**Locks MUST go through `LockItemArea`, never by inserting `ItemAreaLock` rows directly.** That
+**Any table this feature does not own is written only through its own handler or HTTP endpoint — never a direct insert.** This feature owns `LockSuggestion`, `LockSuggestionItem`, `LockSuggestionBenchmark` and `AiRestaurantContext`; everything else (`ItemAreaLock`, `BomLine`, `StockMovement`, `ItemStock`) goes through its API. Concretely: **locks go through `LockItemArea`, never by inserting `ItemAreaLock` rows directly.** That
 handler resolves which areas serve the item, stamps `LockedByStaffId`, and bumps the `MENU` and
 `FLOOR_PLAN` version scopes — without the bump the Order and Cashier screens keep offering a dish
 that is already locked.
