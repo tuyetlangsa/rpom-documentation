@@ -38,7 +38,7 @@ AI Lock Suggestion is a proactive feature that monitors ingredient stock levels,
 | `ItemStock` | Materialized cache: CurrentQty, ReservedQty, LastMovementAt |
 | `StockMovement` | Append-only ledger: STOCK_IN, ADJUST_IN, ADJUST_OUT, DEDUCT, RETURN_IN |
 | `BomLine` | Recipe: SellableItemId → MaterialItemId + Quantity |
-| `Item.LowStockThreshold` | Hard block threshold (StockAvailabilityService blocks orders below this) |
+| `Item.LowStockThreshold` | **Hard block floor.** `SendOrder` refuses the *entire* cart — not just the affected dish — when any material's available quantity falls below it (`SendOrder.cs:132-140`). Stock below this line is unsellable, so usable stock is `CurrentQty − LowStockThreshold`. |
 
 ### 2.3 AI Infrastructure (Exists, Unbuilt)
 
@@ -187,6 +187,7 @@ returns:
   ingredients: [{
     item_id, item_name, base_unit,
     current_qty, low_threshold,
+    usable_qty,                      # current_qty − low_threshold: what can actually be sold
 
     # flat baseline — kept for the rule-based arm and for sanity-checking
     consumption_rate_per_day,        # 30d mean
@@ -211,13 +212,18 @@ The prediction then walks forward from now, subtracting that hour's own rate, un
 zero:
 
 ```
-remaining = current_qty
-t         = now
-while remaining > 0 and t < now + 48h:
-    remaining -= hourly_profile[hour_of(t)].avg_qty_consumed
+usable = current_qty - low_threshold      # stock below the threshold cannot be sold
+t      = now
+while usable > 0 and t < now + 48h:
+    usable -= hourly_profile[hour_of(t)].avg_qty_consumed
     t += 1 hour
-predicted_stockout_at = t
+predicted_stockout_at = t                 # when SendOrder starts rejecting carts
 ```
+
+**It walks down to the threshold, not to zero.** `LowStockThreshold` is a hard block: once available
+stock falls under it `SendOrder` rejects the entire cart (§2.2). The moment worth predicting is
+therefore when stock *reaches* that floor, which arrives sooner — often much sooner — than running
+out. Predicting to zero would report a deadline that is already too late to act on.
 
 This is what makes the KDS claim in §8.2 ("có tính giờ cao điểm") true. A flat average would put beef
 running out overnight; the hourly walk knows the 11:00-13:00 lunch block burns several times what
@@ -238,8 +244,8 @@ returns:
   affected_items: [{
     item_id, item_name,
     bom_qty_per_serving,
-    servings_remaining,
-    is_already_locked: bool
+    servings_remaining,          # floor(usable_qty / bom_qty_per_serving) — see note
+    is_already_locked: bool      # true when an ingredient lock already covers it
   }]
 ```
 
@@ -282,9 +288,14 @@ returns:
     item_id, item_name,
     bom_qty_per_serving,
     consumption_impact_score,
-    servings_remaining
+    servings_remaining           # floor(usable_qty / bom_qty_per_serving)
   }]
 ```
+
+**`servings_remaining` is computed from usable stock, never from `current_qty`.** The last
+`LowStockThreshold` units cannot be sold, so counting them overstates what is left — 3.2kg of beef
+against a 2.0kg threshold at 0.3kg per portion is 4 portions, not 10. A model told "10 portions left"
+would conclude there is room to spare while the block is about two hours away.
 
 #### Tool 6: `getCurrentContext()`
 
@@ -378,12 +389,14 @@ trace of what the model looked at before deciding.
 
 ```
 StockAlertJob:
-  1. Cheap guard — skip the run entirely when there is nothing to decide:
-     a. feature disabled                        → skip
-     b. no stockable material at/below its       → skip (no LLM call, no cost)
-        LowStockThreshold
-     c. an unreviewed suggestion (PENDING/READY) → skip
-        already exists for the same ingredient
+  1. Cheap guard — skip the run entirely when there is nothing to decide.
+     None of this calls the LLM; it is a query plus arithmetic.
+     a. feature disabled                          → skip
+     b. no material is PREDICTED to reach its      → skip (no LLM call, no cost)
+        LowStockThreshold before the shift ends
+        (hourly walk, §5.2 Tool 1)
+     c. an unreviewed suggestion (PENDING/READY)   → skip
+        already covers an overlapping ingredient
 
   2. Start the tool-calling loop (§5.4) — the AI pulls what it needs
 
@@ -394,6 +407,19 @@ StockAlertJob:
 
   5. Status → READY (KDS can poll)
 ```
+
+**The guard predicts; it does not wait for the threshold to be hit.** `LowStockThreshold` is a hard
+block, not a warning line — the moment available stock drops under it, `SendOrder` rejects the whole
+cart. Waking the AI at that point means arriving after the damage: orders are already failing and the
+guest has already ordered. The guard therefore fires while stock is still well **above** the
+threshold, as soon as the hourly walk says it will cross it before the shift ends.
+
+> Beef at 3.2kg against a 2.0kg threshold has **1.2kg of usable stock**. At the evening rate of
+> 1.0kg/h that is ~1.2 hours, so a 4-hour shift raises the alert immediately — with stock still 60%
+> above the threshold and nothing yet blocked.
+
+**The predicted event is reaching the threshold, not reaching zero**, because a dish stops being
+sellable at the threshold. Every "how long have we got" figure in this spec means time-to-threshold.
 
 **Deduplication (step 1c) matches on the ingredient set, not the header.** An unreviewed
 `PENDING`/`READY` suggestion blocks a new one when the ingredients now at risk **overlap** the
@@ -616,6 +642,22 @@ itself a benchmark signal, and discarding it hides the cases where the feature f
 ---
 
 ## 11. Benchmark System
+
+> **⏸ Deferred — this section is not settled and must not be built from as written.**
+> The benchmark is purely observational: it never feeds the suggestion, so parking it blocks nothing.
+> Open problems to resolve before implementing it:
+> 1. The rule-based arm ("lock lowest revenue share first") is a greedy optimiser for the very metric
+>    used to score it ("revenue share of kept items"), so it wins by construction and the AI can only
+>    tie or lose — whatever the AI is actually good at, this does not measure it.
+> 2. The human arm is not independent: staff can only approve a subset of what the AI proposed, so
+>    HUMAN ⊆ AI always. It is a filter on the AI, not a third opinion.
+> 3. `BenchmarkType = 'AI'` is allowed by the constraint but never written — the AI's decision lives in
+>    `LockSuggestion` + `LockSuggestionItem`, so a comparison has to read two different shapes.
+> 4. Nothing records the outcome (did the ingredient run out anyway? was there leftover?), so the table
+>    cannot answer who was right. It is a decision log, not a benchmark.
+> 5. The HUMAN row is written inside the approval transaction, which lets an evaluation-only concern
+>    roll back an operational action.
+
 
 ### 11.1 3-Way Comparison
 
