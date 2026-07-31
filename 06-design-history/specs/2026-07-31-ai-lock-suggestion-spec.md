@@ -179,67 +179,60 @@ All tools are read-only. Each returns enriched data (raw + context) for AI reaso
 
 #### Tool 1: `getIngredientStatus(ingredientId?)`
 
-Get current stock status for ingredients, with a stockout time that follows the **hour-of-day demand
-curve** rather than a flat average.
+Return **current stock and observed consumption history**. The tool reports what happened; it does
+**not** say when anything will run out.
 
-**Two levels of detail, so the AI can scan everything cheaply and then dig in.** Called with no
-argument it returns one summary line per stockable material — every material, nothing filtered out,
-because deciding what is at risk is the AI's job (§6.2). Called with an `ingredientId` it adds the
-full 24-entry `hourly_profile` for that one material. Returning the profile for all ~29 materials on
-every run would be several thousand tokens the model does not need in order to spot which two are
-worth a closer look.
+**Predicting the stockout is the AI's job, not the tool's.** A coded stock-walk would make the
+prediction an algorithm and reduce the model to explaining a number it did not produce — and the
+whole claim under test is that an AI reasoning over history predicts better than a formula. So the
+tool aggregates history (retrieval) and stops there; the AI reads the pattern, applies today's day
+and shift, and states its own answer.
+
+**Two levels of detail.** Called with no argument it returns one summary line per stockable material
+— every material, nothing filtered out, because deciding what is at risk is the AI's call (§6.2).
+Called with an `ingredientId` it adds the full breakdowns for that one material, which are too large
+to send for all ~29 on every run.
 
 ```yaml
 returns:
   ingredients: [{
     item_id, item_name, base_unit,
-    current_qty, low_threshold,
-    usable_qty,                      # current_qty − low_threshold: what can actually be sold
 
-    # flat baseline — kept for the rule-based arm and for sanity-checking
-    consumption_rate_per_day,        # 30d mean
-    consumption_rate_per_hour_flat,  # per_day / operating_hours
+    # ── present state (facts) ──────────────────────────────
+    current_qty,
+    low_threshold,
+    usable_qty,                   # current_qty − low_threshold: what can still be sold
+    affected_dishes_count,
 
-    # hour-of-day profile — DETAIL ONLY (present when ingredientId was passed)
-    hourly_profile: [               # 24 entries, index = hour 0..23
+    # ── observed history (facts, aggregated from DEDUCT rows) ──
+    consumption_last_7_days: [    # SUMMARY level
+      { date, day_of_week, qty_consumed }
+    ],
+
+    # ── DETAIL level only (when ingredientId was passed) ──
+    consumption_by_hour_of_day: [ # 24 entries — how demand moves across a day
       { hour, avg_qty_consumed, sample_days }
     ],
-    consumption_rate_next_hour,      # what the CURRENT hour actually consumes
-
-    predicted_stockout_at,           # walked hour by hour, see below
-    hours_remaining,
-    stockout_before_shift_end: bool, # the question that actually matters
-    affected_dishes_count
+    consumption_by_day_of_week: [ # 7 entries — weekday vs weekend
+      { day_of_week, avg_qty_consumed, sample_days }
+    ],
+    history_days_available: int   # 0 when nothing has ever been deducted
   }]
 ```
 
-**How `predicted_stockout_at` is computed.** `StockMovement` rows of type `DEDUCT` carry a timestamp,
-so grouping the last 30 days by `hour(CreatedAt)` yields an average consumption per hour of the day.
-The prediction then walks forward from now, subtracting that hour's own rate, until stock reaches
-zero:
+**Why the history is served this way.** `StockMovement` rows of type `DEDUCT` carry a timestamp, so
+grouping them by hour-of-day and by weekday is plain retrieval — a `GROUP BY`, not a forecast. That
+gives the AI the two patterns it needs to reason with: lunch burns several times what 15:00 does, and
+Saturday does not look like Tuesday. What it does with them is its own inference.
 
-```
-usable = current_qty - low_threshold      # stock below the threshold cannot be sold
-t      = now
-while usable > 0 and t < now + 48h:
-    usable -= hourly_profile[hour_of(t)].avg_qty_consumed
-    t += 1 hour
-predicted_stockout_at = t                 # when SendOrder starts rejecting carts
-```
+**`usable_qty` is the quantity that matters, not `current_qty`.** `LowStockThreshold` is a hard
+block — once available stock falls under it, `SendOrder` rejects the *entire* cart (§2.2). So the
+deadline worth predicting is reaching the threshold, which arrives well before running out. The tool
+surfaces `usable_qty` so the AI predicts against the right target.
 
-**It walks down to the threshold, not to zero.** `LowStockThreshold` is a hard block: once available
-stock falls under it `SendOrder` rejects the entire cart (§2.2). The moment worth predicting is
-therefore when stock *reaches* that floor, which arrives sooner — often much sooner — than running
-out. Predicting to zero would report a deadline that is already too late to act on.
-
-This is what makes the KDS claim in §8.2 ("có tính giờ cao điểm") true. A flat average would put beef
-running out overnight; the hourly walk knows the 11:00-13:00 lunch block burns several times what
-15:00 does, and moves the stockout into the lunch service where it actually happens.
-
-**Fallback when there is not enough history.** An hour with `sample_days < 3` is not trustworthy — use
-`consumption_rate_per_hour_flat` for that hour instead and set `sample_days` so the model can see the
-estimate is thin. With no `DEDUCT` history at all the tool returns `predicted_stockout_at: null`
-rather than a fabricated time, and the AI must say it cannot predict yet.
+**Thin or missing history.** `sample_days` is reported per bucket so the AI can see which hours rest
+on one or two observations and discount them. When `history_days_available` is 0 the AI must say it
+cannot predict yet rather than invent a time — §5.3 makes that an explicit rule.
 
 #### Tool 2: `getAffectedItems(ingredientId)`
 
@@ -337,23 +330,51 @@ hãy phân tích và đề xuất khóa món nào để tối ưu doanh thu.
 
 Quy tắc:
 1. Dùng tools để lấy dữ liệu thực tế — KHÔNG đoán mò
-2. Luôn chỉ rõ nguyên liệu nào gây ra vấn đề
-3. Ưu tiên giữ món có doanh thu cao / bán chạy (tùy context)
-4. Giải thích lý do bằng tiếng Việt, ngắn gọn, thuyết phục
-5. Tính toán số phần còn bán được từ stock còn lại
-6. Tôn trọng ưu tiên Owner đã mô tả trong restaurant context
+2. TỰ DỰ ĐOÁN thời điểm cạn, dựa trên lịch sử tiêu thụ mà tool trả về:
+   - So sánh giờ hiện tại với consumption_by_hour_of_day (giờ cao điểm
+     tiêu thụ gấp nhiều lần giờ vắng)
+   - So sánh thứ hôm nay với consumption_by_day_of_week
+   - Mốc cần dự đoán là lúc chạm low_threshold (dùng usable_qty),
+     KHÔNG phải lúc về 0 — dưới ngưỡng là hệ thống chặn đơn
+   - Nêu rõ CÁCH TÍNH trong reasoning để người đọc kiểm chứng được
+3. Nếu history_days_available = 0 hoặc sample_days quá thấp:
+   nói thẳng "chưa đủ dữ liệu để dự đoán", KHÔNG bịa ra thời điểm
+4. Chỉ đề xuất khóa khi dự đoán chạm ngưỡng TRƯỚC khi hết ca hiện tại.
+   Nếu không nguyên liệu nào đáng lo → trả itemsToLock rỗng
+5. Ưu tiên giữ món có doanh thu cao / bán chạy (tùy context)
+6. Tính số phần còn bán được từ usable_qty, không phải current_qty
+7. Tôn trọng ưu tiên Owner đã mô tả trong restaurant context
+8. Giải thích lý do bằng tiếng Việt, ngắn gọn, thuyết phục
 
 Trả về JSON:
 {
+  "atRiskIngredients": [
+    {
+      "ingredientId": number,
+      "predictedStockoutAt": "ISO datetime | null",
+      "hoursRemaining": number | null,
+      "basis": "string — căn cứ dự đoán, vd 'tối T7 ~1.0kg/h,
+                còn 1.2kg dùng được → ~1.2h nữa chạm ngưỡng'"
+    }
+  ],
   "itemsToLock": [
     {
       "itemId": number,
+      "primaryIngredientId": number,
       "reason": "string (1-2 câu, tiếng Việt)"
     }
   ],
   "reasoning": "string (tổng hợp, tiếng Việt)"
 }
 ```
+
+**The prediction lives in the model's answer, not in a tool result.** `atRiskIngredients` is what the
+AI concluded, and `basis` is the working it showed — both are persisted, so a suggestion can always be
+audited after the fact: what did it think would happen, and why. `LockSuggestionItem
+.IngredientPredictedStockoutHours` (§7.2) stores the AI's `hoursRemaining`, not a computed figure.
+
+**An empty `itemsToLock` is a valid, expected answer** — most runs return one. Nothing is persisted
+and no banner is raised.
 
 ### 5.4 AI Call Flow
 
@@ -365,16 +386,24 @@ message is composed, and the model decides what else it needs.
    "Kiểm tra nguyên liệu sắp hết trong ca hiện tại và đề xuất khóa món."
 
 2. Tool-calling loop (max 8 round-trips, then give up → rule-based fallback):
-   AI → getCurrentContext()        // what shift, how long left
+   AI → getCurrentContext()        // which shift, how many hours left
    AI → getRestaurantContext()     // Owner's priorities
-   AI → getIngredientStatus()      // which ingredients are at risk
-   AI → getAffectedItems(id)       // only for the ingredients it flagged
+   AI → getIngredientStatus()      // stock + consumption history, ALL materials
+   AI → getIngredientStatus(id)    // hour-of-day + weekday history for the
+                                   // few it wants to look at closely
+   AI → getAffectedItems(id)       // only for the ingredients it judged at risk
    AI → getItemRevenue / getItemPopularity / getConsumptionImpact
        // only for the items that surfaced
 
-3. AI returns { itemsToLock, reasoning }
+3. AI REASONS — this step runs in the model, not in code:
+   reads the hour-of-day and weekday patterns, applies today's day and the
+   hours left in the shift, and works out which ingredients reach their
+   threshold before the shift ends
 
-4. Persist suggestion + trigger KDS notification
+4. AI returns { atRiskIngredients, itemsToLock, reasoning }
+   — empty itemsToLock on a normal run, which is most runs
+
+5. Persist suggestion + trigger KDS notification (only when non-empty)
 ```
 
 **Why tool-calling rather than one prompt with everything.** Sending the full catalogue every run
@@ -483,7 +512,7 @@ LockSuggestion
 **One suggestion may span several ingredients.** If beef and prawn both run low in the same run, the
 AI raises a single suggestion covering both — splitting it would hand the kitchen two banners for one
 decision. `TriggerIngredientId` therefore holds only the **most urgent** ingredient (earliest
-`predicted_stockout_at`), and exists for two narrow purposes: the banner headline ("Nguyên liệu sắp
+`predictedStockoutAt` as judged by the AI), and exists for two narrow purposes: the banner headline ("Nguyên liệu sắp
 hết: Thịt bò") and the dedup key in §6.1.
 
 The authoritative set is `DISTINCT LockSuggestionItem.PrimaryIngredientId` — every consumer that
@@ -499,7 +528,7 @@ LockSuggestionItem
 ├── PrimaryIngredientId (int, FK → Item)     // ingredient causing it
 ├── IngredientCurrentQty (decimal)
 ├── IngredientThreshold (decimal)
-├── IngredientPredictedStockoutHours (decimal)
+├── IngredientPredictedStockoutHours (decimal?)   // the AI's own prediction, not a computed value
 ├── RevenueShare30d (decimal)                // benchmark data
 ├── PopularityShare30d (decimal)             // benchmark data
 ├── ConsumptionImpactScore (decimal)         // benchmark data
