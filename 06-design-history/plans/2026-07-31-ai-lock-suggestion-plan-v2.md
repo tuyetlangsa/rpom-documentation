@@ -973,9 +973,13 @@ public static class RunLockSuggestionPipeline
 
             // ── OR cheap part: horizon (default), history, forecast, scarcity ──
             DateTime until = HorizonResolver.DefaultUntil(now);
-            var sales = await db.OrderItems
-                .Where(o => o.CreatedAt >= now.AddDays(-30) && o.Quantity > 0)
-                .Select(o => new SaleRecord(o.ItemId, o.Quantity, o.CreatedAt))
+            // Demand source is TicketItemSums (billing truth), NOT OrderItems: the demo
+            // seeder writes tickets/sums only, and Ticket.OpenedAt carries the backdated
+            // realistic timestamp while sums' CreatedAt is seed-time. (Bug caught in review
+            // of Task 1 — OrderItems is empty on demo databases.)
+            var sales = await db.TicketItemSums
+                .Where(t => t.Ticket.OpenedAt >= now.AddDays(-30) && t.TotalQuantity > 0)
+                .Select(t => new SaleRecord(t.ItemId, t.TotalQuantity, t.Ticket.OpenedAt))
                 .ToListAsync(ct);
             var forecast = DemandForecaster.Forecast(sales, now, until);
             if (forecast.Count == 0) return Result.Success(new Response("NO_SCARCITY", null));
@@ -1116,10 +1120,11 @@ public static class RunLockSuggestionPipeline
         /// <summary>Avg realized UnitPrice per dish, last 30 days — no variant resolution needed.</summary>
         private static async Task<Dictionary<int, decimal>> AvgRealizedPricesAsync(
             IDbContext db, DateTime now, List<int> itemIds, CancellationToken ct)
-            => await db.OrderItems
-                .Where(o => itemIds.Contains(o.ItemId) && o.CreatedAt >= now.AddDays(-30) && o.UnitPrice > 0)
-                .GroupBy(o => o.ItemId)
-                .Select(g => new { g.Key, Avg = g.Average(o => o.UnitPrice) })
+            => await db.TicketItemSums   // billing truth; OrderItems is empty on demo DBs
+                .Where(t => itemIds.Contains(t.ItemId)
+                            && t.Ticket.OpenedAt >= now.AddDays(-30) && t.UnitPrice > 0)
+                .GroupBy(t => t.ItemId)
+                .Select(g => new { g.Key, Avg = g.Average(t => t.UnitPrice) })
                 .ToDictionaryAsync(x => x.Key, x => x.Avg, ct);
 
         /// <summary>End of the shift covering `now` (wall-clock; Ca Đêm crosses midnight).</summary>
@@ -1326,10 +1331,10 @@ public interface ILockSuggestionTools
 ```
 
 - [ ] **Step 2: Implementation sketch constraints** (write the full impl; key queries):
-  - *situation*: current time + active shift (reuse the `EndOfCurrentShiftAsync` logic shape); today's `OrderItems` count/revenue since shift start vs the average of the same weekday over 4 weeks; PENDING demand = `OrderItems` with `Status == OrderItemStatus.Pending` joined through BOM.
+  - *situation*: current time + active shift (reuse the `EndOfCurrentShiftAsync` logic shape); today's pace = `TicketItemSums` joined `Ticket.OpenedAt` since shift start vs the same-weekday average over 4 weeks (OrderItems is EMPTY on demo DBs — TicketItemSums is the billing truth on both); PENDING demand = `OrderItems` with `Status == OrderItemStatus.Pending` joined through BOM (production-only concept: 0 on demo, fine).
   - *reservations*: `db.Reservations.Where(r => r.Status == ReservationStatus.Booked && r.TargetTime >= now && r.TargetTime <= now.AddHours(hours))` → `{targetTime, guestCount, areaName}` (check exact status constants in `Rpom.Domain.Reservation`).
-  - *dish details*: price = avg realized 30d `UnitPrice`; `bomQty` per scarce material; set-menu membership via `SetMenuDetails.Where(d => d.ComponentItemId == itemId)` → parent set item name; lock state via `ItemAreaLocks.Any(l => l.ItemId == itemId)`.
-  - *alternatives*: sellable dishes in the same main category as the affected dishes that have **no BOM line** on the scarce ingredient, top 5 by 30d sales.
+  - *dish details*: price = avg realized 30d `TicketItemSums.UnitPrice`; `bomQty` per scarce material; set-menu membership via `SetMenuDetails.Where(d => d.ComponentItemId == itemId)` → parent set item name; lock state via `ItemAreaLocks.Any(l => l.ItemId == itemId)`.
+  - *alternatives*: sellable dishes in the same main category as the affected dishes that have **no BOM line** on the scarce ingredient, top 5 by 30d sales (`TicketItemSums`, not `OrderItems`).
   - *history*: DEDUCT movements grouped by hour-of-day and by weekday with `sample_days`, plus `history_days_available`.
   - Every method wraps its payload as `JsonSerializer.Serialize(...)` with camelCase naming.
 
