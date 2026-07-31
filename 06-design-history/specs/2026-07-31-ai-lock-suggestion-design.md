@@ -266,6 +266,14 @@ self-gates on `last_run_at`. Changing any value takes effect on the next tick, *
 Every tunable from this design is here, not hardcoded — for demos (lower `min_gain_amount` to make
 the feature fire easily) and for the report (sensitivity table across thresholds).
 
+**Demo timing matters — the forecast is hour-of-day shaped.** Verified live on 2026-07-31: with the
+demo ticket history sitting at 07:00-13:00 UTC (14:00-20:00 Vietnam — the real meal service) and the
+job running at 17:57 UTC (00:57 Vietnam), the horizon covered hours 18→05 and matched no history at
+all, so the pipeline correctly returned `NO_SCARCITY` despite beef demand of ~157/day against 22
+usable. That is the "no history ⇒ stay silent" rule working, not a fault — but it means a demo run
+outside the seeded service hours will show nothing. Demo during Vietnamese meal hours, or seed ticket
+history into the hours you intend to present in.
+
 **`POST /api/erp/ai-lock-suggestions/run-now`** — same pipeline, manually triggered. Demos must not
 wait for a clock tick or hope scarcity happens on stage.
 
