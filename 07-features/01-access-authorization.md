@@ -316,6 +316,13 @@ Key permissions used across the system (`Rpom.Application/Access/Permissions.cs:
 
 **List**: `GET /api/access/roles` → returns all active roles with account count + description (`ListRoles.cs`). Permission `staff_account:manage`.
 
+**Assignable list**: `GET /api/access/roles/assignable` → same permission, but **excludes the elevated
+`MANAGER` and `ADMIN_VENDOR`**; returns `{ id, code, name, description }` for the rest, custom roles
+included (`ListAssignableRoles.cs`). Use it to populate a role picker when creating or editing a
+staff account. It is a **separate** endpoint rather than a filter on `ListRoles` because the account
+window's role tree must keep listing every role — otherwise existing Manager accounts would have
+nowhere to appear.
+
 **Custom-role CRUD** (all `staff_account:manage`) — added 2026-07-20, managed from the role panel in NextERP `WinStaffAccount`:
 - `POST /api/access/roles` `{ code, name, description? }` → creates a **non-system** role; `Code` unique + `UPPER_SNAKE`. (`CreateRole.cs`)
 - `PUT /api/access/roles/{id}` `{ name, description? }` → renames a role; **system roles rejected** (`Role.SystemRoleImmutable`, 409); `Code` immutable. (`UpdateRole.cs`)
