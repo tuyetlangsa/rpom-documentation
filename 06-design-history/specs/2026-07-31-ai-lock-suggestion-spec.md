@@ -332,6 +332,60 @@ returns:
   updated_at: datetime
 ```
 
+### 5.2b When a Dish Should Be Locked
+
+The tools supply facts; this section defines the decision the AI is being asked to make. It is the
+part a reviewer should argue with, so it is written in numbers rather than adjectives.
+
+**Trigger — consider locking only when the shift is genuinely at risk.**
+An ingredient qualifies when its projected consumption over the *remaining* shift would take it below
+`block_floor`. Low stock on its own is not a trigger: stock that lasts past closing needs no lock, and
+stock that looks healthy can still be at risk on a busy Saturday evening.
+
+**How much to lock — the minimum that removes the risk.**
+
+```
+projected consumption of the dishes still UNLOCKED, to end of shift  ≤  usable_qty
+```
+
+Once that holds, stop. Every further lock is revenue given away for a shortage that is already
+solved — the spec previously said nothing about when to stop, which let a suggestion lock the whole
+menu and still call itself correct.
+
+**Which dishes — ranked by ingredient saved per unit of revenue given up.**
+
+```
+score = projected_ingredient_consumed_this_shift / revenue_share
+```
+
+Lock the highest score first. Ranking on revenue alone is wrong: a dish that uses the ingredient as a
+garnish costs its full revenue and saves almost nothing.
+
+```
+Beef usable: 1.2 kg      Projected demand to end of shift: 2.8 kg     Shortfall: 1.6 kg
+
+Dish          uses     revenue    score
+Lẩu bò        0.90kg      5%      0.180   ← lock  (running total saved 0.90)
+Bò kho        0.70kg      8%      0.088   ← lock  (running total saved 1.60 ✓ sufficient — STOP)
+Bò né         0.45kg     12%      0.038
+Bò lúc lắc    0.50kg     20%      0.025
+Phở bò        0.25kg     25%      0.010
+```
+
+Two dishes locked, 13% of revenue given up, the 57% carried by the top three protected.
+
+**Owner context overrides the ranking, not the sufficiency rule.** If the Owner writes "never lock
+signature dishes", the AI skips them and locks further down the list — but it must still reach
+sufficiency, and if it cannot without them it says so rather than quietly locking a signature dish.
+
+**Three cases the ranking does not cover:**
+
+| Situation | What the AI does |
+|---|---|
+| Already **below** `block_floor` | Urgent. Lock **every** dish using it — they already fail at send time, so locking only corrects the menu, which is the point (§1). No trade-off to weigh. |
+| Locking everything is still not enough | Say so plainly: the ingredient will run out regardless and needs restocking. Still lock the low-value dishes to buy time, but never report the shortage as solved. |
+| History too thin to predict | Lock nothing and say why. A false lock removes a selling dish for no reason; a miss costs one rejected cart. |
+
 ### 5.3 AI System Prompt
 
 ```
@@ -352,12 +406,22 @@ Quy tắc:
    - Nêu rõ CÁCH TÍNH trong reasoning để người đọc kiểm chứng được
 3. Nếu history_days_available = 0 hoặc sample_days quá thấp:
    nói thẳng "chưa đủ dữ liệu để dự đoán", KHÔNG bịa ra thời điểm
-4. Chỉ đề xuất khóa khi dự đoán chạm ngưỡng TRƯỚC khi hết ca hiện tại.
-   Nếu không nguyên liệu nào đáng lo → trả itemsToLock rỗng
-5. Ưu tiên giữ món có doanh thu cao / bán chạy (tùy context)
-6. Tính số phần còn bán được từ usable_qty, không phải current_qty
-7. Tôn trọng ưu tiên Owner đã mô tả trong restaurant context
-8. Giải thích lý do bằng tiếng Việt, ngắn gọn, thuyết phục
+4. CHỈ đề xuất khóa khi dự báo tiêu thụ tới hết ca vượt quá usable_qty.
+   Không nguyên liệu nào đáng lo → itemsToLock rỗng (đa số ca là vậy)
+5. CHỌN MÓN theo tỉ lệ, KHÔNG theo doanh thu đơn thuần:
+   score = lượng nguyên liệu món đó tiêu thụ tới hết ca / % doanh thu
+   Khóa món score cao nhất trước (tốn nhiều nguyên liệu, bán ít tiền).
+   Món chỉ dùng nguyên liệu làm topping → score thấp → đừng khóa
+6. DỪNG ngay khi: tiêu thụ dự báo của các món CÒN LẠI ≤ usable_qty.
+   Khóa thêm nữa là mất doanh thu vô ích
+7. Tính số phần còn bán được từ usable_qty, KHÔNG phải current_qty
+8. Tôn trọng ưu tiên Owner trong restaurant context. Nếu ưu tiên đó
+   khiến không đủ nguyên liệu → nói rõ, ĐỪNG lặng lẽ khóa món Owner cấm
+9. Trường hợp đặc biệt:
+   - Đã dưới block_floor → khóa HẾT món dùng nguyên liệu đó (khẩn cấp)
+   - Khóa hết vẫn không đủ → nói thẳng "cần nhập hàng gấp",
+     ĐỪNG báo là đã xử lý xong
+10. Giải thích lý do bằng tiếng Việt, ngắn gọn, thuyết phục
 
 Trả về JSON:
 {
@@ -377,9 +441,20 @@ Trả về JSON:
       "reason": "string (1-2 câu, tiếng Việt)"
     }
   ],
+  "sufficiency": {
+    "usableQty": number,
+    "projectedDemandIfNoLock": number,
+    "projectedDemandAfterLock": number,
+    "isSufficient": boolean,
+    "note": "string — nếu isSufficient=false thì nói rõ vì sao"
+  },
   "reasoning": "string (tổng hợp, tiếng Việt)"
 }
 ```
+
+**`sufficiency` is how a reviewer checks the suggestion did its job.** A lock set that leaves
+`projectedDemandAfterLock > usableQty` has not solved the shortage, and saying so is required — the
+kitchen needs to know it must also restock, not just that two dishes went off the menu.
 
 **The prediction lives in the model's answer, not in a tool result.** `atRiskIngredients` is what the
 AI concluded, and `basis` is the working it showed — both are persisted, so a suggestion can always be
