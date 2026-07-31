@@ -182,6 +182,13 @@ All tools are read-only. Each returns enriched data (raw + context) for AI reaso
 Get current stock status for ingredients, with a stockout time that follows the **hour-of-day demand
 curve** rather than a flat average.
 
+**Two levels of detail, so the AI can scan everything cheaply and then dig in.** Called with no
+argument it returns one summary line per stockable material — every material, nothing filtered out,
+because deciding what is at risk is the AI's job (§6.2). Called with an `ingredientId` it adds the
+full 24-entry `hourly_profile` for that one material. Returning the profile for all ~29 materials on
+every run would be several thousand tokens the model does not need in order to spot which two are
+worth a closer look.
+
 ```yaml
 returns:
   ingredients: [{
@@ -193,7 +200,7 @@ returns:
     consumption_rate_per_day,        # 30d mean
     consumption_rate_per_hour_flat,  # per_day / operating_hours
 
-    # hour-of-day profile, the basis of the real prediction
+    # hour-of-day profile — DETAIL ONLY (present when ingredientId was passed)
     hourly_profile: [               # 24 entries, index = hour 0..23
       { hour, avg_qty_consumed, sample_days }
     ],
@@ -389,14 +396,13 @@ trace of what the model looked at before deciding.
 
 ```
 StockAlertJob:
-  1. Cheap guard — skip the run entirely when there is nothing to decide.
-     None of this calls the LLM; it is a query plus arithmetic.
+  1. Two operational checks only — NOT a judgement about stock:
      a. feature disabled                          → skip
-     b. no material is PREDICTED to reach its      → skip (no LLM call, no cost)
-        LowStockThreshold before the shift ends
-        (hourly walk, §5.2 Tool 1)
-     c. an unreviewed suggestion (PENDING/READY)   → skip
+     b. an unreviewed suggestion (PENDING/READY)   → skip
         already covers an overlapping ingredient
+
+     Nothing here inspects a quantity or decides what is "at risk".
+     Whether any ingredient is in trouble is the AI's call (§6.2).
 
   2. Start the tool-calling loop (§5.4) — the AI pulls what it needs
 
@@ -408,20 +414,17 @@ StockAlertJob:
   5. Status → READY (KDS can poll)
 ```
 
-**The guard predicts; it does not wait for the threshold to be hit.** `LowStockThreshold` is a hard
-block, not a warning line — the moment available stock drops under it, `SendOrder` rejects the whole
-cart. Waking the AI at that point means arriving after the damage: orders are already failing and the
-guest has already ordered. The guard therefore fires while stock is still well **above** the
-threshold, as soon as the hourly walk says it will cross it before the shift ends.
+**The job never rules stock out.** It wakes the agent on every tick and the agent looks for itself,
+because "is this ingredient in trouble?" is precisely the judgement this feature exists to test. A
+code-side filter would answer that question before the AI ever saw it, and the AI could then only
+ever agree with the filter.
 
-> Beef at 3.2kg against a 2.0kg threshold has **1.2kg of usable stock**. At the evening rate of
-> 1.0kg/h that is ~1.2 hours, so a 4-hour shift raises the alert immediately — with stock still 60%
-> above the threshold and nothing yet blocked.
+An all-clear run is cheap by construction: the agent calls `getCurrentContext` and
+`getIngredientStatus`, sees nothing crossing its threshold before the shift ends, and returns an
+empty `itemsToLock` — no suggestion persisted, no banner raised. Two small tool results, no catalogue
+dump.
 
-**The predicted event is reaching the threshold, not reaching zero**, because a dish stops being
-sellable at the threshold. Every "how long have we got" figure in this spec means time-to-threshold.
-
-**Deduplication (step 1c) matches on the ingredient set, not the header.** An unreviewed
+**Deduplication (step 1b) matches on the ingredient set, not the header.** An unreviewed
 `PENDING`/`READY` suggestion blocks a new one when the ingredients now at risk **overlap** the
 distinct `PrimaryIngredientId` values already covered by it. Comparing only `TriggerIngredientId`
 would let a beef+prawn shortage raise a second banner as soon as prawn overtook beef in urgency.
@@ -441,10 +444,13 @@ Every **judgement** belongs to the AI:
 
 The rule-based algorithm runs **only as a benchmark baseline**, never to filter what the AI sees.
 
-**The one thing the job decides by itself** is whether to run at all (§6.1 step 1): if no material
-sits at or below its `LowStockThreshold`, there is no question to ask and the job skips without
-calling the LLM. That is a cost guard, not a judgement about which item to lock — the threshold is a
-number the Owner already maintains on the item, not a heuristic invented here.
+**The job decides nothing about stock.** Its only skips are "feature switched off" and "an unreviewed
+suggestion already covers this ingredient" (§6.1) — neither reads a quantity. Deciding that an
+ingredient is or is not at risk stays with the AI, on every single run.
+
+The tools do compute arithmetic the model would get wrong on its own — an hour-by-hour stock walk, a
+revenue share. Computing a number is not the same as ruling an ingredient out: the AI is handed every
+stockable material each run and reaches its own conclusion about which ones matter.
 
 ### 6.3 Configuration
 
