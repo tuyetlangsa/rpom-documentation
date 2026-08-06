@@ -6,13 +6,18 @@ The Printing & Devices feature covers three tightly integrated subsystems:
 
 | Subsystem | Purpose |
 |---|---|
-| **Printing** | Physical receipt/kitchen-slip printing via a queue-based architecture. A Windows Print Service polls pending jobs, fetches print data + template, and sends to the Windows spooler. |
+| **Printing** | Physical receipt/kitchen-slip printing via a queue-based architecture. A Windows Print Service polls pending jobs, fetches print data, binds it into a `.repx` template shipped on disk with the service, and sends it to the Windows spooler. |
 | **POS Terminal** | Register POS client machines per counter, heartbeat tracking, activate/deactivate. |
 | **Customer Display** | Register customer-facing screens (1:1 bound to a POS terminal), token activation, polling for QR/payment state, idle media display. |
 
 The **device status** (`GetDeviceStatus`) provides a unified monitoring dashboard for Owner/Manager.
 
-All three subsystems are managed from the **ERP back-office** (NextERP), with some runtime flows exposed to the POS (print trigger, print config at cashier) and the guest-facing customer display.
+All three subsystems are managed from the **ERP back-office** (NextERP), with some runtime flows exposed to the POS (print trigger, print config at cashier and KDS) and the guest-facing customer display.
+
+**Design decisions**: the printing subsystem was reworked on 2026-08-06. The full rationale — the end-to-end
+flow, why `KET_THUC` reads an immutable snapshot, why templates moved out of the database, and every
+accepted trade-off — is recorded in `Rpom-backend/docs/superpowers/specs/2026-08-06-print-decisions-design.md`.
+This document reflects the result of that design; read the spec for the "why."
 
 ---
 
@@ -63,10 +68,13 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PrintType.cs`
 | Constant | Value | Usage |
 |---|---|---|
 | `TamTinh` | `TAM_TINH` | Provisional bill (tạm tính) — cashier-triggered |
-| `KetThuc` | `KET_THUC` | Final paid bill (kết thúc) — auto on full payment or cashier-triggered |
+| `KetThuc` | `KET_THUC` | Final paid bill (kết thúc) — auto on full payment (if configured) or cashier-triggered |
 | `Bep` | `BEP` | Kitchen order slip (in bếp) — auto on SendOrder |
+| `KiemMon` | `KIEM_MON` | Item-check slip (phiếu kiểm món) — cashier-triggered, no money on it |
 
-These constants are reused across `Printer.Type`, `PrintConfig.PrintType`, `PrintTemplate.PrintType`, and `PrintJob.PrintType`.
+`KIEM_MON` was added 2026-08-06. It was previously implemented only in the Operations FE (`FoodCheckPrintModal.tsx`, via `window.print()`) with no backend counterpart; it was kept because it reflects real restaurant practice, even though it appears in no FR (see `Features_and_Screens.md` FE-47/FE-54, which cover `TAM_TINH`/`KET_THUC` but not this type). See design spec §2.3.
+
+These constants are reused across `Printer.Type`, `PrintConfig.PrintType`, and `PrintJob.PrintType`.
 
 ### 2.3 PrintEntityType (enum constants)
 
@@ -74,7 +82,7 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PrintEntityType.cs`
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `Ticket` | `TICKET` | `EntityId` → Ticket.Id (for TAM_TINH / KET_THUC) |
+| `Ticket` | `TICKET` | `EntityId` → Ticket.Id (for TAM_TINH / KET_THUC / KIEM_MON) |
 | `OrderItem` | `ORDER_ITEM` | `EntityId` → OrderItem.Id (for BEP, regular item) |
 | `OrderItemDetail` | `ORDER_ITEM_DETAIL` | `EntityId` → OrderItemDetail.Id (for BEP, set-menu component) |
 
@@ -87,15 +95,15 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PrintConfig.cs`
 | `Id` | int | PK |
 | `CounterId` | int? | Cashier scope (XOR with KitchenStationId) |
 | `KitchenStationId` | int? | Kitchen scope (XOR with CounterId) |
-| `PrintType` | string(20) | `TAM_TINH` | `KET_THUC` | `BEP` |
+| `PrintType` | string(20) | `TAM_TINH` \| `KET_THUC` \| `BEP` \| `KIEM_MON` |
 | `PrinterName` | string(100) | Windows printer name selected by staff |
 | `UpdatedAt` | DateTime | |
 | Navigation: `Counter` | virtual | |
 | Navigation: `KitchenStation` | virtual | |
 
-**Check constraints** (PrintConfigConfiguration.cs lines 18-23):
+**Check constraints** (PrintConfigConfiguration.cs lines 19-22):
 ```sql
-CONSTRAINT ck_print_config_type CHECK (print_type IN ('TAM_TINH', 'KET_THUC', 'BEP'))
+CONSTRAINT ck_print_config_type CHECK (print_type IN ('TAM_TINH', 'KET_THUC', 'BEP', 'KIEM_MON'))
 CONSTRAINT ck_print_config_scope CHECK ((counter_id IS NOT NULL) <> (kitchen_station_id IS NOT NULL))
 ```
 
@@ -105,56 +113,36 @@ CONSTRAINT ck_print_config_scope CHECK ((counter_id IS NOT NULL) <> (kitchen_sta
 
 One row per (scope, print type). `SavePrintConfig` handler upserts.
 
-### 2.5 PrintTemplate
-
-File: `Rpom-backend/src/Rpom.Domain/Operations/PrintTemplate.cs`
-
-| Field | Type | Notes |
-|---|---|---|
-| `Id` | int | PK |
-| `PrintType` | string(20) | `TAM_TINH` | `KET_THUC` | `BEP` |
-| `Name` | string(100) | Template display name |
-| `FileContent` | byte[] | Raw .repx file bytes (DevExpress report layout) |
-| `Version` | int | Monotonic counter bumped each upload |
-| `UpdatedAt` | DateTime | |
-
-**Check constraint** (PrintTemplateConfiguration.cs line 18-19):
-```sql
-CONSTRAINT ck_print_template_type CHECK (print_type IN ('TAM_TINH', 'KET_THUC', 'BEP'))
-```
-
-**Unique index**: `PrintType` (line 22) — one active template per print type.
-
-The Version field serves as an incremental-sync cursor for the Print Service. When the service polls `GetUpdatedTemplates?sinceVersion=N`, it receives only templates with `Version > N`. This avoids re-downloading unchanged `.repx` files on every poll cycle.
-
-### 2.6 PrintJob
+### 2.5 PrintJob
 
 File: `Rpom-backend/src/Rpom.Domain/Operations/PrintJob.cs`
 
 | Field | Type | Notes |
 |---|---|---|
 | `Id` | long (bigint) | PK — high-volume queue, uses bigint |
-| `PrintType` | string(20) | `TAM_TINH` | `KET_THUC` | `BEP` |
-| `EntityType` | string(20) | `TICKET` | `ORDER_ITEM` | `ORDER_ITEM_DETAIL` |
+| `PrintType` | string(20) | `TAM_TINH` \| `KET_THUC` \| `BEP` \| `KIEM_MON` |
+| `EntityType` | string(20) | `TICKET` \| `ORDER_ITEM` \| `ORDER_ITEM_DETAIL` |
 | `EntityId` | long | The id of the entity to render |
 | `PrinterName` | string(100) | Resolved from PrintConfig at enqueue time |
 | `CounterId` | int? | Cashier scope (XOR with KitchenStationId) |
 | `KitchenStationId` | int? | Kitchen scope (XOR with CounterId) |
-| `Status` | string(20) | `PENDING` | `PRINTED` | `FAILED` (default PENDING) |
+| `Status` | string(20) | `PENDING` \| `PRINTED` \| `FAILED` (default PENDING) |
 | `ErrorMessage` | string(1000)? | Failure detail. NULL until FAILED. |
 | `CreatedAt` | DateTime | Poll cursor — ordering by CreatedAt |
 | `PrintedAt` | DateTime? | Set when status → PRINTED |
 | Navigation: `Counter` | virtual | |
 | Navigation: `KitchenStation` | virtual | |
 
-**Check constraints** (PrintJobConfiguration.cs lines 22-29):
+**Check constraints** (PrintJobConfiguration.cs lines 23-28):
 ```sql
-CONSTRAINT ck_print_job_type CHECK (print_type IN ('TAM_TINH', 'KET_THUC', 'BEP'))
+CONSTRAINT ck_print_job_type CHECK (print_type IN ('TAM_TINH', 'KET_THUC', 'BEP', 'KIEM_MON'))
 CONSTRAINT ck_print_job_status CHECK (status IN ('PENDING', 'PRINTED', 'FAILED'))
 CONSTRAINT ck_print_job_scope CHECK ((counter_id IS NOT NULL) <> (kitchen_station_id IS NOT NULL))
 ```
 
-### 2.7 PrintJobStatus (enum constants)
+Migration: `20260806151719_AddKiemMonPrintType` widened both check constraints to add `KIEM_MON`.
+
+### 2.6 PrintJobStatus (enum constants)
 
 File: `Rpom-backend/src/Rpom.Domain/Operations/PrintJobStatus.cs`
 
@@ -166,7 +154,7 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PrintJobStatus.cs`
 
 Lifecycle: `PENDING → PRINTED | FAILED`. No retry — reprint = brand new PrintJob.
 
-### 2.8 PosTerminal
+### 2.7 PosTerminal
 
 File: `Rpom-backend/src/Rpom.Domain/Operations/PosTerminal.cs`
 
@@ -186,7 +174,7 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PosTerminal.cs`
 - `DeviceToken` unique — line 19
 - `CounterId` — line 20
 
-### 2.9 CustomerDisplay
+### 2.8 CustomerDisplay
 
 File: `Rpom-backend/src/Rpom.Domain/Operations/CustomerDisplay.cs`
 
@@ -241,9 +229,11 @@ Printer registration is performed by the **Windows Print Service**, not by the E
 5. Any existing printer NOT in the incoming list → mark `IsActive = false` (`lines 63-66`). This handles printer removal at the OS level.
 6. Code is auto-derived as `PrinterName[..20]` (truncated to 20 chars, `line 43`).
 
+The service enumerates and reports **every** printer it sees, unconditionally, once at startup — it never decides which printer serves which print type. Staff make that assignment separately (§4). See design spec §2.7.
+
 ### 3.2 Printer Type XOR Assignment
 
-Design rationale: a physical printer either prints kitchen slips (BEP) for a kitchen station, OR prints cashier receipts (TAM_TINH/KET_THUC) for a counter. It cannot do both simultaneously because:
+Design rationale: a physical printer either prints kitchen slips (BEP) for a kitchen station, OR prints cashier receipts (TAM_TINH/KET_THUC/KIEM_MON) for a counter. It cannot do both simultaneously because:
 
 - **Physical location**: kitchen printers are in the kitchen area, cashier printers at the counter. Routing a kitchen slip to a cashier printer (or vice versa) makes no operational sense.
 - **Config scope**: `PrintConfig` maps a `PrintType` + `CounterId` (or `KitchenStationId`) to a `PrinterName`. If a printer were assigned to both, the config lookup would be ambiguous.
@@ -257,7 +247,7 @@ This is enforced by the `RegisterPrinters` handler (`RegisterPrinters.cs:23-25`)
 
 ### 4.1 Flow
 
-The cashier or ERP manager maps a (scope, PrintType) to a specific Windows printer name. This mapping is used at enqueue time to resolve which printer to send the job to.
+The cashier maps a (Counter, PrintType) to a specific Windows printer name for `TAM_TINH`/`KET_THUC`/`KIEM_MON`; the KDS does the same for `(KitchenStation, BEP)`. This mapping is used at enqueue time to resolve which printer to send the job to. There is no NextERP printer-config window — this is a cashier/KDS runtime flow, not a back-office one (see design spec §1.1).
 
 **Endpoint (cashier)**: `PUT /api/cashier/print-config`
 **Permission**: `print:config_manage`
@@ -278,10 +268,13 @@ The cashier or ERP manager maps a (scope, PrintType) to a specific Windows print
 2. Printer validation — the printer must already be registered for that scope AND be active (`lines 25-29`). If not → `PrintConfigErrors.PrinterNotRegistered`.
 3. Upsert by unique index `(scope, PrintType)` — update `PrinterName` if exists, insert otherwise (`lines 32-49`).
 
+The same `SavePrintConfig` endpoint serves both the cashier and kitchen pickers — it already accepts either scope, so no kitchen-specific save endpoint was needed when `KIEM_MON`/kitchen printers were added.
+
 ### 4.2 Config Scope Rules
 
 | PrintType | Scope | Example |
 |---|---|---|
+| `KIEM_MON` | Counter | Item-check slip at counter 1 |
 | `TAM_TINH` | Counter | Provisional bill at counter 1 |
 | `KET_THUC` | Counter | Final bill at counter 1 |
 | `BEP` | KitchenStation | Kitchen slip for kitchen station 3 |
@@ -295,46 +288,34 @@ Each scope can have at most one printer per PrintType (enforced by unique filter
 
 Returns active printers registered for a given counter. Used by the cashier UI to populate the printer picker dropdown in the config window.
 
+### 4.4 Kitchen Station Printers (read)
+
+**Endpoint (kitchen)**: `GET /api/kitchen/printers?kitchenStationId=`
+**Permission**: `print:config_manage`
+**Handler**: `GetKitchenStationPrinters.cs`
+
+Added 2026-08-06 to give the KDS a printer picker mirroring the cashier one. Deliberately its own use case rather than a generalized `GetCounterPrinters` — per the project's CQRS rule, each use case owns its own `Response` even when the shape is nearly identical (`GetKitchenStationPrinters.cs:8-13`: `Query(KitchenStationId)` → `Response(IReadOnlyList<PrinterItem>)`, filtered on `Printer.KitchenStationId` + `IsActive` + non-null `PrinterName`).
+
+`print:config_manage` was granted to the `KitchenStaff` demo role for this (`DemoStaffSeeder.cs:286`) — the same permission the cashier uses for its own config screen, so no new permission was introduced.
+
 ---
 
-## 5. Sub-feature: Print Templates
+## 5. Templates ship with the Print Service, not the database
 
-### 5.1 Upload
+Until 2026-08-06 there was a DB-side `PrintTemplate` table with an upload/list/delete flow through NextERP and
+an incremental-sync endpoint the Print Service would poll (`GetUpdatedTemplates?sinceVersion=`). That whole
+subsystem — entity, EF config, `PrintTemplateErrors`, the four use cases, their four endpoints, the
+`print:template_manage` permission, and the `print_templates` table — was **deleted**
+(migration `20260806153513_DropPrintTemplates`).
 
-**Endpoint (ERP)**: `POST /api/print/templates`
-**Permission**: `print:template_manage`
-**Handler**: `UploadPrintTemplate.cs`
+**Why**: operational configuration (which printer serves which print type) changes as hardware and staffing
+change, and must stay visible and editable centrally — that's what §2.4 and `PrintConfig` are for. A bill
+layout, by contrast, is drawn once with DevExpress Report Designer on a Windows machine, and editing it means
+opening that same tool on that same machine. Syncing it through the database and an ERP upload screen added a
+whole versioning mechanism for an asset that is edited by copying a file. The four `.repx` files now ship on
+disk with the Windows Print Service; changing a layout means replacing the file and restarting the service.
 
-**Request** (multipart or raw bytes):
-```json
-{
-  "printType": "KET_THUC",
-  "name": "Hoa don thanh toan v1.2",
-  "fileContent": "<base64 encoded .repx bytes>"
-}
-```
-
-**Logic**:
-1. Empty file check → `PrintTemplateErrors.EmptyFile` (`UploadPrintTemplate.cs:19-20`).
-2. Lookup existing template by `PrintType`. If new → `Version = 1`. If existing → `Version += 1` and overwrite `FileContent` (`lines 23-42`).
-
-### 5.2 Versioning
-
-Templates are **versioned** (monotonic integer) rather than overwritten in place. This enables:
-
-- **Incremental sync**: the Print Service polls `GET /api/print/templates?sinceVersion=N` and receives only templates with `Version > sinceVersion`. This avoids downloading all templates on every poll cycle.
-- **Audit trail**: the version number acts as a change indicator. There is no retention of old versions (only the latest is stored), but the version counter documents the number of times the template has been updated.
-
-**Sync endpoint**: `GET /api/print/templates?sinceVersion=0`
-**Permission**: `print:service_access`
-**Handler**: `GetUpdatedTemplates.cs`
-
-Returns base64-encoded `.repx` content along with `(PrintType, Name, Version)`. The Print Service caches these locally by print type.
-
-### 5.3 List & Delete
-
-**List**: `GET /api/print/templates` — returns metadata only (no FileContent). Handler: `ListPrintTemplates.cs`.
-**Delete**: `DELETE /api/print/templates/{id}` — hard delete. Handler: `DeletePrintTemplate.cs`.
+Full rationale: design spec §2.8.
 
 ---
 
@@ -355,21 +336,28 @@ There are two enqueue paths:
 
 #### 6.2.1 Kitchen Jobs (auto on SendOrder)
 
-When the cashier sends orders to the kitchen (`SendOrder` handler), `IPrintJobEnqueuer.EnqueueKitchenJobsAsync` is called (`SendOrder.cs:265`).
+When the cashier sends orders to the kitchen (`SendOrder` handler), `IPrintJobEnqueuer.EnqueueKitchenJobsAsync` is called.
 
 The enqueuer (`PrintJobEnqueuer.cs`) performs:
 
-1. **Regular items** (have `KitchenStationId`): creates one `PrintJob` per `OrderItem` with `EntityType = ORDER_ITEM`, routed to the printer configured for that station's `BEP` print type (`lines 31-45`).
-2. **Set-menu containers** (null `KitchenStationId`): the container item itself has no station. Instead, each `OrderItemDetail` is checked — if the detail's `Item.KitchenStationId` is non-null, a `PrintJob` with `EntityType = ORDER_ITEM_DETAIL` is created, routed to that station's printer (`lines 47-72`).
-3. **Skip logic**: items with no station are silently skipped. If a station has no `PrintConfig` → that job is skipped (kitchen printing is best-effort, `PrintJobEnqueuer.cs:34`).
+1. **Regular items** (have `KitchenStationId`): creates one `PrintJob` per `OrderItem` with `EntityType = ORDER_ITEM`, routed to the printer configured for that station's `BEP` print type (`lines 32-45`).
+2. **Set-menu containers** (null `KitchenStationId`): the container item itself has no station. Instead, each `OrderItemDetail` is checked — if the detail's `Item.KitchenStationId` is non-null, a `PrintJob` with `EntityType = ORDER_ITEM_DETAIL` is created, routed to that station's printer (`lines 48-72`).
+3. **Skip logic**: items with no station are silently skipped. If a station has no `PrintConfig` → that job is skipped (kitchen printing is best-effort).
+
+One slip per order item, never a combined slip, because items route to different kitchen stations and cannot share one (design spec §1.1). Each slip still carries the order context (order number, ticket code, table, area) via `GetPrintData` (§6.3.2).
 
 Note: `EnqueueKitchenJobsAsync` does NOT call `SaveChanges`. The calling handler (`SendOrder`) owns the transaction, so the print jobs are persisted atomically alongside the order state changes.
 
-#### 6.2.2 Final Bill (auto on CloseTicket)
+#### 6.2.2 Final Bill (auto on CloseTicket, config-gated)
 
-When a ticket is closed, `IPrintJobEnqueuer.EnqueueFinalBillAsync` is called (`CloseTicket.cs:206`).
+When a ticket is closed, `CloseTicket` first checks the `print.auto_close_after_payment` config value
+(`CloseTicket.cs:237-240`). **Only if it is `"true"`** does it call `IPrintJobEnqueuer.EnqueueFinalBillAsync`
+(`CloseTicket.cs:241-244`) to enqueue a `KET_THUC` print job.
 
-The enqueuer looks up `PrintConfig` for `(CounterId, KET_THUC)`. If found → creates one `PrintJob` with `EntityType = TICKET`. If no config → silently skip (no auto-print).
+This config **defaults to `false`** (`ConfigValueSeeder.cs:68`) — out of the box, closing a ticket does
+**not** auto-print the final bill; the cashier must trigger `KET_THUC` manually via §6.2.3 (which itself calls
+`CloseTicket` then enqueues). If the flag is turned on, the enqueuer looks up `PrintConfig` for
+`(CounterId, KET_THUC)`; if none is configured, it silently skips (no auto-print).
 
 #### 6.2.3 Cashier-Triggered Print
 
@@ -377,13 +365,13 @@ The enqueuer looks up `PrintConfig` for `(CounterId, KET_THUC)`. If found → cr
 **Permission**: `print:trigger`
 **Handler**: `EnqueuePrintJob.cs`
 
-Used for `TAM_TINH` (provisional bill) or manual `KET_THUC` (when auto-close is off).
+Used for `TAM_TINH` (provisional bill), `KIEM_MON` (item-check slip), or manual `KET_THUC` (the default flow when auto-close is off, per §6.2.2). `EnqueuePrintJob.Handler` accepts exactly these three types (`EnqueuePrintJob.cs:29-34`) — `BEP` is rejected here because kitchen jobs only ever come from `SendOrder` via `PrintJobEnqueuer` (§6.2.1), never a direct cashier trigger.
 
-**Special logic for KET_THUC**: the endpoint first calls `CloseTicket` (`EnqueuePrintJobEndpoint.cs:27-33`) to close the ticket, then enqueues the print job. For `TAM_TINH`, it skips the close step.
+**Special logic for KET_THUC**: the endpoint first calls `CloseTicket` (`EnqueuePrintJobEndpoint.cs:24-34`) to close the ticket, then enqueues the print job. For `TAM_TINH` and `KIEM_MON`, it skips the close step.
 
-The counter is derived server-side from `Ticket.CounterId` (denormalized), not from the request (`EnqueuePrintJob.cs:37-44`). This prevents a cashier from printing another counter's bill.
+The counter is derived server-side from `Ticket.CounterId` (denormalized), not from the request (`EnqueuePrintJob.cs:38-41`). This prevents a cashier from printing another counter's bill.
 
-If no `PrintConfig` exists for the scope → `PrintJobErrors.ConfigMissing` (`line 51`).
+If no `PrintConfig` exists for the scope → `PrintJobErrors.ConfigMissing` (`line 53`).
 
 ### 6.3 Print Service Poll & Process
 
@@ -392,11 +380,15 @@ The Windows Print Service repeatedly polls:
 | Action | Endpoint | Purpose |
 |---|---|---|
 | Poll pending jobs | `GET /api/print/jobs?counterId=&kitchenStationId=&take=20` | Get next batch of PENDING jobs |
-| Fetch print data | `GET /api/print/data?type=&entityType=&entityId=` | Get the payload to render (bill data or order data) |
-| Sync templates | `GET /api/print/templates?sinceVersion=N` | Get updated .repx templates since last sync |
+| Fetch print data | `GET /api/print/data?type=&entityType=&entityId=` | Get the payload to render (bill/order/item-check data) |
 | Report outcome | `POST /api/print/jobs/{id}/status` | Mark job PRINTED or FAILED |
 
-All these endpoints require `print:service_access` permission (service-account).
+All these endpoints require `print:service_access` permission (service-account). There is no template-sync
+endpoint — the `.repx` files the service binds against live on its own disk (§5).
+
+The poll filters by **scope only, never by print type**: a counter service takes every `PENDING` job for its
+counter and reads `printType` off each job to pick the `.repx` and the `GetPrintData` query. Adding a
+type filter would only force multiple round trips where one suffices (design spec §2.9).
 
 #### 6.3.1 GetPrintJobs
 
@@ -408,7 +400,15 @@ Polls pending jobs filtered by scope (CounterId XOR KitchenStationId) and ordere
 
 File: `GetPrintData.cs`
 
-Returns the full payload for rendering. Response shape varies by print type:
+Returns the full payload for rendering. All reads are `.AsNoTracking()` (added 2026-08-06 — the endpoint never
+mutates, so change tracking bought nothing but overhead). Response shape and data source vary by print type:
+
+| PrintType | Data source | Money fields | Payments |
+|---|---|---|---|
+| `BEP` | `OrderItem` / `OrderItemDetail` (`HandleBepAsync`, `GetPrintData.cs:79-180`) | N/A — no ticket header | `null` |
+| `KIEM_MON` | `TicketItemSum` + `Ticket` header (`HandleKiemMonAsync`, `:182-239`) | all zeroed | `null` |
+| `TAM_TINH` | `TicketItemSum` + `Ticket` header, live rows (`HandleProvisionalBillAsync`, `:241-297`) | live | `null` |
+| `KET_THUC` | `TicketInvoice` + `TicketInvoiceLine`, immutable close-time snapshot (`HandleFinalBillAsync`, `:299-372`) | snapshot | live `TicketPaymentDetails` (Status=Success) |
 
 **BEP (kitchen slip)**:
 - `Shop` — restaurant name/address/phone/tax from ConfigValues
@@ -416,11 +416,33 @@ Returns the full payload for rendering. Response shape varies by print type:
 - `Items` — a single-element array with item name, qty, uom, notes (and `SetMenuName` if it's a set-menu detail)
 - `Ticket` and `Payments` are null
 
-**TAM_TINH / KET_THUC (bill)**:
+**KIEM_MON (item-check slip)**:
 - `Shop` — restaurant info
-- `Ticket` — full ticket header: code, table, area, guest count, open time, waiter, subtotal, discount, SC, VAT, total, rounding, paid, change
-- `Items` — from `TicketItemSum` ordered by DisplayOrder
-- `Payments` — only for KET_THUC: successful payment details with method name and amount
+- `Ticket` — same header shape as the bill (code, table, area, guest count, open time, waiter) but every
+  money field (`Subtotal`, `DiscountAmount`, `ServiceChargeAmount`, `VatAmount`, `TotalAmount`,
+  `RoundingAdjustment`, `PaidAmount`, `ChangeAmount`) is hard-zeroed — an item-check slip lists what's on the
+  table, not what it costs
+- `Items` — from `TicketItemSum` ordered by DisplayOrder, `UnitPrice`/`TotalAmount` zeroed
+- `Payments` — `null`
+
+**TAM_TINH (provisional bill)**:
+- `Shop` — restaurant info
+- `Ticket` — full live header, read directly off the `Ticket` row (still open, can still change)
+- `Items` — from `TicketItemSum` ordered by DisplayOrder, real prices
+- `Payments` — `null` (no payment has necessarily happened yet)
+
+**KET_THUC (final bill)**:
+- `Shop` — restaurant info
+- `Ticket` — read from `TicketInvoice`, the immutable snapshot written at ticket-close time, not the live
+  `Ticket`/`TicketItemSum` rows; `AreaName` requires a join to `Area` because `TicketInvoice` stores only
+  `AreaId` (`GetPrintData.cs:314-319`)
+- `Items` — from `TicketInvoiceLine` ordered by DisplayOrder
+- `Payments` — successful payment details with method name and amount, still read live from
+  `TicketPaymentDetails` (payments are not part of the invoice snapshot)
+
+This split (§2.4 of the design spec) means a reprinted receipt always matches what reporting shows, because
+both read the same frozen rows — where the provisional bill and item-check slip, by design, still reflect
+whatever is on the ticket right now.
 
 #### 6.3.3 UpdatePrintJobStatus
 
@@ -428,13 +450,13 @@ File: `UpdatePrintJobStatus.cs`
 
 Transitions a job from `PENDING` to `PRINTED` or `FAILED`. On `PRINTED`, sets `PrintedAt = now` and clears `ErrorMessage`. On `FAILED`, stores the error message from the Print Service.
 
-This is a terminal state — there is no retry path. If the job fails, the cashier must trigger a reprint from the POS UI (which creates a brand new `PENDING` PrintJob).
+This is a terminal state — there is no retry path. If the job fails, the cashier must trigger a reprint from the POS UI (which creates a brand new `PENDING` PrintJob). There is also no job-status visibility for the cashier — see §13.6.
 
 ### 6.4 PrintJob Lifecycle Diagram
 
 ```
 SendOrder                    CloseTicket               Cashier button
-    |                            |                          |
+    |                       (if auto-close on)        (TAM_TINH / KET_THUC / KIEM_MON)
     v                            v                          v
 EnqueueKitchenJobs        EnqueueFinalBill           EnqueuePrintJob
     |                            |                          |
@@ -444,13 +466,14 @@ EnqueueKitchenJobs        EnqueueFinalBill           EnqueuePrintJob
     +----------------------------+--------------------------+
                              |
                         Print Service polls
-                        GET /api/print/jobs
+                        GET /api/print/jobs (scope filter only)
                              |
                         For each job:
-                        1. GET /api/print/data (payload)
-                        2. GET /api/print/templates (.repx)
-                        3. Render + spool
-                        4. POST /api/print/jobs/{id}/status
+                        1. GET /api/print/data (payload, keyed by printType)
+                        2. Load {printType}.repx from local disk (ships with the service)
+                        3. Bind payload into report, set PrinterName = job.printerName
+                        4. Render + spool (DevExpress, STA thread)
+                        5. POST /api/print/jobs/{id}/status
                              |
                      +-------+--------+
                      |                |
@@ -639,14 +662,15 @@ Scanario note: the terminal's `LastSeenAt` is only updated during QR payment ope
 
 ## 10. Permissions
 
-Defined in `Permissions.cs` (lines 76-85):
+Defined in `Permissions.cs` (lines 85-91):
 
 | Permission | Code | Who | Used By |
 |---|---|---|---|
 | `PrintTrigger` | `print:trigger` | Cashier | `POST /api/print/jobs` |
-| `PrintConfigManage` | `print:config_manage` | Cashier / Manager | `PUT /api/cashier/print-config`, `GET /api/cashier/printers` |
-| `PrintTemplateManage` | `print:template_manage` | Owner / Manager (ERP) | `POST /api/print/templates`, `DELETE /api/print/templates/{id}` |
-| `PrintServiceAccess` | `print:service_access` | Print Service (service account) | All `System.Printing` endpoints (register printers, poll jobs, fetch data, sync templates, report status) |
+| `PrintConfigManage` | `print:config_manage` | Cashier / Kitchen Staff / Manager | `PUT /api/cashier/print-config`, `GET /api/cashier/printers`, `GET /api/kitchen/printers` |
+| `PrintServiceAccess` | `print:service_access` | Print Service (service account) | All `System/Printing` endpoints (register printers, poll jobs, fetch data, report status) |
+
+There is no `print:template_manage` permission anymore — the ERP template-management endpoints it gated were deleted along with the `PrintTemplate` subsystem (§5).
 
 Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 
@@ -661,26 +685,20 @@ Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 | POST | `/api/print/printers/register` | `RegisterPrinters` | `RegisterPrintersEndpoint.cs` |
 | GET | `/api/print/jobs?counterId=&kitchenStationId=&take=` | `GetPrintJobs` | `GetPrintJobsEndpoint.cs` |
 | GET | `/api/print/data?type=&entityType=&entityId=` | `GetPrintData` | `GetPrintDataEndpoint.cs` |
-| GET | `/api/print/templates?sinceVersion=` | `GetUpdatedTemplates` | `GetUpdatedTemplatesEndpoint.cs` |
 | POST | `/api/print/jobs/{id}/status` | `UpdatePrintJobStatus` | `UpdatePrintJobStatusEndpoint.cs` |
 
-### 11.2 Printing — Cashier
+`type` accepts `TAM_TINH` \| `KET_THUC` \| `BEP` \| `KIEM_MON`.
+
+### 11.2 Printing — Cashier & Kitchen Config
 
 | Method | Route | Permission | Handler | File |
 |---|---|---|---|---|
 | POST | `/api/print/jobs` | `print:trigger` | `EnqueuePrintJob` | `EnqueuePrintJobEndpoint.cs` |
 | PUT | `/api/cashier/print-config` | `print:config_manage` | `SavePrintConfig` | `SavePrintConfigEndpoint.cs` |
 | GET | `/api/cashier/printers?counterId=` | `print:config_manage` | `GetCounterPrinters` | `GetCounterPrintersEndpoint.cs` |
+| GET | `/api/kitchen/printers?kitchenStationId=` | `print:config_manage` | `GetKitchenStationPrinters` | `GetKitchenStationPrintersEndpoint.cs` |
 
-### 11.3 Printing — ERP
-
-| Method | Route | Permission | Handler | File |
-|---|---|---|---|---|
-| GET | `/api/print/templates` | `print:template_manage` | `ListPrintTemplates` | `ListPrintTemplatesEndpoint.cs` |
-| POST | `/api/print/templates` | `print:template_manage` | `UploadPrintTemplate` | `UploadPrintTemplateEndpoint.cs` |
-| DELETE | `/api/print/templates/{id}` | `print:template_manage` | `DeletePrintTemplate` | `DeletePrintTemplateEndpoint.cs` |
-
-### 11.4 POS Terminals — ERP
+### 11.3 POS Terminals — ERP
 
 | Method | Route | Permission | Handler | File |
 |---|---|---|---|---|
@@ -690,7 +708,7 @@ Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 | PUT | `/api/pos-terminals/{id}` | `master_data:manage` | `UpdatePosTerminal` | `UpdatePosTerminalEndpoint.cs` |
 | DELETE | `/api/pos-terminals/{id}` | `master_data:manage` | `InactivatePosTerminal` | `InactivatePosTerminalEndpoint.cs` |
 
-### 11.5 Customer Displays — ERP
+### 11.4 Customer Displays — ERP
 
 | Method | Route | Permission | Handler | File |
 |---|---|---|---|---|
@@ -700,14 +718,14 @@ Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 | PUT | `/api/customer-displays/{id}` | `master_data:manage` | `UpdateCustomerDisplay` | `UpdateCustomerDisplayEndpoint.cs` |
 | DELETE | `/api/customer-displays/{id}` | `master_data:manage` | `InactivateCustomerDisplay` | `InactivateCustomerDisplayEndpoint.cs` |
 
-### 11.6 Customer Displays — Guest (anonymous)
+### 11.5 Customer Displays — Guest (anonymous)
 
 | Method | Route | Handler | File |
 |---|---|---|---|
 | POST | `/api/customer-display/activate` | `ActivateCustomerDisplay` | `ActivateCustomerDisplayEndpoint.cs` |
 | POST | `/api/customer-display/poll` | `PollCustomerDisplayState` | `PollCustomerDisplayStateEndpoint.cs` |
 
-### 11.7 Device Monitoring — ERP
+### 11.6 Device Monitoring — ERP
 
 | Method | Route | Permission | Handler | File |
 |---|---|---|---|---|
@@ -725,7 +743,7 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 | `customer_display.paid_splash_seconds` | Number | `10` | How many seconds to show "Thanh toán thành công" after QR success |
 | `device.online_threshold_seconds` | Number | `120` | `LastSeenAt` freshness threshold for IsOnline computation |
 | `printer.copies_default` | Number | `1` | Default print copies |
-| `print.auto_close_after_payment` | Bool | `false` | If true: auto-close ticket + print KET_THUC when fully paid |
+| `print.auto_close_after_payment` | Bool | `false` | If true: auto-create `KET_THUC` print job + close ticket once fully paid. Seeded `false` at `ConfigValueSeeder.cs:68` — off by default, cashier must trigger `KET_THUC` manually (§6.2.3) |
 
 ---
 
@@ -742,25 +760,11 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 - The enqueue operation is fast (single INSERT). The actual print (fetching data, rendering, spooling) happens asynchronously, keeping the API response time low.
 - The queue shape (`PENDING → PRINTED | FAILED`) is simple and auditable. A stuck job is easy to detect and reprint.
 
-**Evidence**: `PrintJobEnqueuer.cs` lines 10-94 — only inserts rows, never calls print APIs. The Print Service endpoints (`GetPrintJobs`, `GetPrintData`, `GetUpdatedTemplates`, `UpdatePrintJobStatus`) are all in `System/Printing/` with `print:service_access` permission.
+**Evidence**: `PrintJobEnqueuer.cs` lines 10-94 — only inserts rows, never calls print APIs. The Print Service endpoints (`GetPrintJobs`, `GetPrintData`, `UpdatePrintJobStatus`) are all in `System/Printing/` with `print:service_access` permission.
 
-### 13.2 Why Template Versioned (Not Overwrite)
+### 13.2 Why Printer XOR (KitchenStation OR Counter)
 
-**Chosen**: monotonic `Version` counter, incremental sync by `sinceVersion`.
-**Rejected**: overwrite the same row, Print Service re-downloads on every poll.
-
-**Rationale**:
-- The Print Service should not re-download large `.repx` files (often 100KB+) on every poll cycle just to check if they changed.
-- A simple `WHERE Version > @sinceVersion` query returns only changed rows. The service keeps a local `sinceVersion` cursor.
-- The version number also documents how many times the template was updated (operational insight).
-- Only the latest version is stored — there is no history retention. Old versions are discarded on upload.
-- The version counter could also be used for cache-busting in the Print Service's local file cache.
-
-**Evidence**: `PrintTemplate.cs` line 23 — `Version` field. `UploadPrintTemplate.cs` line 40 — `t.Version += 1`. `GetUpdatedTemplates.cs` lines 18-19 — `WHERE t.Version > request.SinceVersion`.
-
-### 13.3 Why Printer XOR (KitchenStation OR Counter)
-
-**Chosen**: each printer is bound to exactly one scope: either a `KitchenStation` (for BEP) or a `Counter` (for TAM_TINH / KET_THUC).
+**Chosen**: each printer is bound to exactly one scope: either a `KitchenStation` (for BEP) or a `Counter` (for TAM_TINH / KET_THUC / KIEM_MON).
 **Rejected**: allow a printer to serve both kitchen and cashier roles.
 
 **Rationale**:
@@ -771,7 +775,7 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 
 **Evidence**: `Printer.cs` line 8-9 — XML doc: "XOR by Type: KITCHEN → KitchenStationId set, CounterId NULL. CASHIER → CounterId set, KitchenStationId NULL."
 
-### 13.4 Why CustomerDisplay.ActivatedClientId (Token Claim)
+### 13.3 Why CustomerDisplay.ActivatedClientId (Token Claim)
 
 **Chosen**: first-client activation with `ActivatedClientId`. A DeviceToken can be claimed by only one client.
 **Rejected**: pure token-based auth without client binding.
@@ -784,7 +788,7 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 
 **Evidence**: `CustomerDisplay.cs` lines 24-28 — `ActivatedClientId` field. `ActivateCustomerDisplay.cs` lines 33-45 — claim or reject logic.
 
-### 13.5 Why No Dedicated Heartbeat Endpoint
+### 13.4 Why No Dedicated Heartbeat Endpoint
 
 **Chosen**: heartbeat piggybacks on operational requests.
 **Rejected**: dedicated `POST /api/pos-terminals/{id}/heartbeat` or `POST /api/customer-display/{id}/heartbeat`.
@@ -794,7 +798,7 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 - `CustomerDisplay.LastSeenAt` is updated on every poll call (`PollCustomerDisplayState.cs:76`), which already runs every ~2-3 seconds — that's already a heartbeat.
 - `PosTerminal.LastSeenAt` is updated when creating a QR payment (`TicketPaymentDetail` with `PosTerminalId`). A dedicated heartbeat would add little value because a terminal that is not processing QR payments is still functional (cash transactions don't need a heartbeat). The threshold-based `IsOnline` is a best-effort indicator anyway.
 
-### 13.6 Why Automatic KET_THUC Close Before Print
+### 13.5 Why Automatic KET_THUC Close Before Print
 
 **Chosen**: the `EnqueuePrintJob` endpoint for KET_THUC first calls `CloseTicket`, then enqueues the print job.
 **Rejected**: require the client to call CloseTicket first, then enqueue separately.
@@ -803,7 +807,16 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 - Atomicity: the close-and-print sequence should be a single user action ("In ket thuc"). Having two separate buttons or calls creates a window where the ticket is closed but not printed (and reprinting would require finding the closed ticket).
 - The `EnqueuePrintJobEndpoint.cs` orchestrates this: `CloseTicket` handler, then `EnqueuePrintJob` handler. If CloseTicket fails, the print is never enqueued.
 
-**Evidence**: `EnqueuePrintJobEndpoint.cs` lines 25-37 — `POST /api/print/jobs` checks `request.PrintType == KET_THUC && request.EntityType == TICKET`, sends `CloseTicket.Command`, and only on success sends `EnqueuePrintJob.Command`.
+**Evidence**: `EnqueuePrintJobEndpoint.cs` lines 24-34 — `POST /api/print/jobs` checks `request.PrintType == KET_THUC && request.EntityType == TICKET`, sends `CloseTicket.Command`, and only on success sends `EnqueuePrintJob.Command`.
+
+### 13.6 Accepted Trade-offs (2026-08-06 Print Rework)
+
+These are deliberate, recorded in design spec §3 — not oversights to fix later:
+
+- **Duplicate prints on a failed status report.** If the Print Service prints successfully and then fails to `POST .../status` (API restart, network blip), the job stays `PENDING` and the next poll prints it again. There is no local printed-job store and no server-side leasing — a second copy is judged a minor annoyance against the cost of a whole persistence mechanism.
+- **Cashiers cannot see job state.** `GetPrintJobs` returns only `PENDING` rows with no `Status`/`ErrorMessage` field, and it requires `print:service_access`, which cashiers do not hold. A failed print is silent — the cashier notices no paper and presses print again. Since browser-print fallback was removed (design spec §2.2), this is the only recovery path; pressing print three times while a printer is offline queues three jobs, and all three print when it recovers.
+- **Scope is self-declared.** The Print Service's JWT proves "I am a print service," not "I am counter 1" — the scope (`CounterId`/`KitchenStationId`) comes from its own `appsettings.json`. A misconfigured machine can silently drain another counter's queue. Unlike `PosTerminal`/`CustomerDisplay`, which bind a `DeviceToken` to a scope, the Print Service never adopted that pattern.
+- **DevExpress trial watermark.** The report engine is DevExpress XtraReports on a 30-day trial licence (chosen over the free QuestPDF because `.repx` keeps layouts as designer-editable files rather than C#). Trial output carries a watermark until a licence is purchased. See design spec §2.1.
 
 ---
 
@@ -822,25 +835,18 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 |---|---|---|---|
 | `PrintJob.NotFound` | Lệnh in không tồn tại | 404 | PrintJob ID not found |
 | `PrintJob.ConfigMissing` | Chưa cấu hình máy in cho loại in này | 409 | No PrintConfig for the scope+type |
-| `PrintJob.InvalidPrintType` | Loại in không hợp lệ | 400 | PrintType not TAM_TINH/KET_THUC/BEP |
+| `PrintJob.InvalidPrintType` | Loại in không hợp lệ | 400 | PrintType not TAM_TINH/KET_THUC/BEP/KIEM_MON |
 | `PrintJob.InvalidStatus` | Trạng thái lệnh in không hợp lệ | 400 | Status not PRINTED/FAILED |
 | `PrintJob.EntityNotFound` | Dữ liệu nguồn của lệnh in không tồn tại | 404 | Ticket/OrderItem/OrderItemDetail not found |
 
-### 14.3 PrintTemplateErrors (`PrintTemplateErrors.cs`)
-
-| Code | Message (VN) | HTTP | When |
-|---|---|---|---|
-| `PrintTemplate.NotFound` | Mẫu in không tồn tại | 404 | Template ID not found |
-| `PrintTemplate.EmptyFile` | File mẫu in rỗng | 400 | FileContent is null or empty |
-
-### 14.4 PosTerminalErrors (`PosTerminalErrors.cs`)
+### 14.3 PosTerminalErrors (`PosTerminalErrors.cs`)
 
 | Code | Message (VN) | HTTP | When |
 |---|---|---|---|
 | `PosTerminal.NotFound` | Không tìm thấy máy POS | 404 | Terminal ID not found |
 | `PosTerminal.InvalidToken` | Token máy POS không hợp lệ hoặc đã bị vô hiệu | 404 | Token not found or terminal inactive |
 
-### 14.5 CustomerDisplayErrors (`CustomerDisplayErrors.cs`)
+### 14.4 CustomerDisplayErrors (`CustomerDisplayErrors.cs`)
 
 | Code | Message (VN) | HTTP | When |
 |---|---|---|---|

@@ -42,7 +42,7 @@
 | FE-02 | Reset password (via ResetPasswordEndpoint; no self-service "forgot password" flow — Owner-initiated). | Implemented |
 | FE-03 | View personal profile (name, role code, permissions). | Implemented |
 | FE-04 | Open cash drawer session with cash count input by denomination (500k, 200k, 100k, 50k, 20k, 10k, 5k, 2k, 1k). Scoped to selected Counter. | Implemented |
-| FE-05 | Close cash drawer session with cash count by denomination, variance calculation, and printable shift report (variance is logged only; no block). | Implemented |
+| FE-05 | Close cash drawer session with cash count by denomination, variance calculation (variance is logged only; no block). | Implemented |
 | FE-64 | **Audit Log** — every state-changing operation records an entry (immutable, append-only). Retrievable via `GET /api/cashier/tickets/{id}/audit-log`. NOT a cross-cutting embedded panel on every screen in v1. | Implemented (partial — ticket-level only) |
 | FE-65 | **Counter Selection at Login** — user picks a Counter during the login flow. Session scopes all subsequent screens. To change counters, user logs out and back in. | Implemented |
 
@@ -67,7 +67,7 @@
 | FE-15 | Tax and service charge — per-area `ServiceChargePercent` and `ServiceChargeVatPercent`. Per-item `VatPercent`. No separate Tax entity. Service charge config window NOT implemented. | Partial (data model exists, no config UI) |
 | FE-16 | Manage payment methods (enable/disable CASH, QR; CARD deferred). | Partial (data model exists) |
 | FE-17 | Manage shifts (code, name, begin/end time, `IsNextDay` flag for night shifts). | Implemented |
-| FE-18 | Manage printers — register printer (IP address or OS printer name), assign to Counter (CASHIER) or KitchenStation (KITCHEN). Print templates (.repx) can be uploaded. No full printer management window in NextERP — API endpoints exist but UI is partial. | Partial |
+| FE-18 | Printer management — registration is automatic, not a manual ERP task: the Windows Print Service enumerates its host machine's printers and registers them on startup (`POST /api/print/printers/register`), tagged CASHIER (Counter scope) or KITCHEN (KitchenStation scope). Per-print-type printer assignment (`TAM_TINH`/`KET_THUC`/`KIEM_MON` at the cashier, `BEP` at the KDS) is a staff pick from that registered list, saved via `PUT /api/cashier/print-config` — backend complete, but neither the cashier nor the KDS print-config picker screen is built in FE yet. `.repx` templates ship on disk with the Print Service; there is no upload flow. **No NextERP printer window exists or is planned** — printer config is a cashier/KDS runtime concern, not a back-office one (see `Rpom-backend/docs/superpowers/specs/2026-08-06-print-decisions-design.md`). | Partial |
 | FE-19 | View Permission Catalog — read-only listing of all Permission Groups and Permissions, seeded by developers. Implemented via BE `AccessSeeder` + `ListRolesEndpoint`. | Implemented |
 | FE-20 | Manage Roles — system roles (seeded, non-deletable) and custom roles (CRUD). Role is a **label only** — permissions are assigned directly to accounts. | Implemented |
 | FE-21 | Manage staff accounts (create, update, reset password, lock/unlock). Each account has a `RoleId` for label and default permission seeding. | Implemented |
