@@ -67,7 +67,7 @@
 | FE-15 | Tax and service charge — per-area `ServiceChargePercent` and `ServiceChargeVatPercent`. Per-item `VatPercent`. No separate Tax entity. Service charge config window NOT implemented. | Partial (data model exists, no config UI) |
 | FE-16 | Manage payment methods (enable/disable CASH, QR; CARD deferred). | Partial (data model exists) |
 | FE-17 | Manage shifts (code, name, begin/end time, `IsNextDay` flag for night shifts). | Implemented |
-| FE-18 | Printer management — registration is automatic, not a manual ERP task: the Windows Print Service enumerates its host machine's printers and registers them on startup (`POST /api/print/printers/register`), tagged CASHIER (Counter scope) or KITCHEN (KitchenStation scope). Per-print-type printer assignment (`TAM_TINH`/`KET_THUC`/`KIEM_MON` at the cashier, `BEP` at the KDS) is a staff pick from that registered list, saved via `PUT /api/cashier/print-config` — backend complete, but neither the cashier nor the KDS print-config picker screen is built in FE yet. `.repx` templates ship on disk with the Print Service; there is no upload flow. **No NextERP printer window exists or is planned** — printer config is a cashier/KDS runtime concern, not a back-office one (see `Rpom-backend/docs/superpowers/specs/2026-08-06-print-decisions-design.md`). | Partial |
+| FE-18 | Printer management — registration is automatic, not a manual ERP task: the Windows Print Service enumerates its host machine's printers and registers them on startup (`POST /api/print/printers/register`), tagged CASHIER (Counter scope) or KITCHEN (KitchenStation scope). Per-print-type printer assignment (`TAM_TINH`/`KET_THUC`/`KIEM_MON` at the cashier, `BEP` at the KDS) is a staff pick from that registered list, saved via `PUT /api/cashier/print-config`. Both picker screens are now built: the cashier one opens from the clock-in screen (`/vao-ca`, `ClockInPanel.tsx`), the KDS one from the kitchen header (`KitchenHeader.tsx`) — see `07-features/12-printing-devices.md` §6.5. Backend and FE are both complete, but **no Windows Print Service instance has actually been deployed anywhere yet** — no printer has ever registered itself, so the picker's dropdown has nothing to show and nothing physically prints. `.repx` templates ship on disk with the Print Service; there is no upload flow. **No NextERP printer window exists or is planned** — printer config is a cashier/KDS runtime concern, not a back-office one (see `Rpom-backend/docs/superpowers/specs/2026-08-06-print-decisions-design.md`). | Partial (backend + FE code complete; blocked on Windows Print Service deployment — nothing physically prints yet) |
 | FE-19 | View Permission Catalog — read-only listing of all Permission Groups and Permissions, seeded by developers. Implemented via BE `AccessSeeder` + `ListRolesEndpoint`. | Implemented |
 | FE-20 | Manage Roles — system roles (seeded, non-deletable) and custom roles (CRUD). Role is a **label only** — permissions are assigned directly to accounts. | Implemented |
 | FE-21 | Manage staff accounts (create, update, reset password, lock/unlock). Each account has a `RoleId` for label and default permission seeding. | Implemented |
@@ -155,9 +155,11 @@
 | FE-51 | Cancel pending QR transactions. | Implemented |
 | FE-52 | Input customer information for VAT invoice (name, tax code, address, email) — data stored in `EInvoice` table. Provider integration out of scope. | Implemented |
 | FE-53 | Confirm payment and close ticket (OPEN > CLOSED). Blocked until paid >= total. | Implemented |
-| FE-54 | Print and reprint official receipt (via PrintJob queue). | Implemented |
+| FE-54 | Print official (final) receipt — `KET_THUC` print type and printer assignment both exist, but **no FE control enqueues it**: the "Kết thúc" button calls `closeTicket` directly (`SharedTableLayout.tsx:101`), not the combined close-then-print endpoint. With the default config (`print.auto_close_after_payment = false`) no final-bill print job is ever created from FE, and there is no reprint UI. | Partial (backend supports it; no FE trigger, no reprint) |
 | FE-55 | View ticket history (closed, cancelled, merged). | Implemented |
 | ~~FE-56~~ | *(Reopen a closed bill — removed. CLOSED and CANCELLED are hard terminal.)* | Removed |
+
+> **Note on `KIEM_MON` (item-check slip):** fully implemented end to end — backend `PrintType`/`PrintConfig`/`PrintJob` support plus an FE trigger ("In kiểm món" button on the cashier payment screen, `CashPaymentScreen.tsx`/`QrPaymentScreen.tsx` → `POST /api/print/jobs`) and printer assignment (cashier config panel on `/vao-ca`) — but it has **no FE code in this table**. It doesn't fit FE-47 (provisional bill) or FE-54 (final receipt); it's a separate slip with no money on it. Flagged here so a code can be assigned on the next revision, rather than inventing one now. See `07-features/12-printing-devices.md` §2.2, §6.5.
 
 ## Subsystem 5 — Reporting & Analytics (Manager)
 
@@ -314,7 +316,7 @@ Cashier uses the same floor plan and menu screens as Subsystem 2, plus:
 | SC-409 | Multi-Transaction Tracker | FE-48 | Implemented |
 | SC-410 | VAT Invoice Info Form (name, tax code, address, email) | FE-52 | Implemented |
 | SC-411 | Payment Confirmation & Close | FE-53 | Implemented |
-| SC-412 | Receipt Print / Reprint | FE-54 | Implemented |
+| SC-412 | Receipt Print / Reprint | FE-54 | Partial (no FE trigger, no reprint — see FE-54) |
 | SC-413 | Ticket History List | FE-55 | Implemented |
 | SC-414 | Out of Stock Alert Banner (same as SC-209) | FE-32 | Implemented |
 

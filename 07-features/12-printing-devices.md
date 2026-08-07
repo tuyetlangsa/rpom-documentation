@@ -482,6 +482,38 @@ EnqueueKitchenJobs        EnqueueFinalBill           EnqueuePrintJob
                (terminal)     (terminal — reprint as new job)
 ```
 
+### 6.5 FE Integration (Operations App)
+
+The Operations FE (`Operations-Management-System-FE`) moved off browser printing and onto this queue on 2026-08-06/07 (6 commits: `e8f2131`, `fecb529`, `ff4c850`, `c41c662`, `3e280a5`, `94f9810`).
+
+**Service module** — `Operations-Management-System-FE/src/services/printService.ts` wraps every print-related call the FE makes:
+- `enqueuePrintJob` (`printService.ts:51-55`) → `POST /api/print/jobs`
+- `listCounterPrinters` (`printService.ts:58-60`) → `GET /api/cashier/printers`
+- `listKitchenStationPrinters` (`printService.ts:63-67`) → `GET /api/kitchen/printers`
+- `savePrintConfig` (`printService.ts:70-74`) → `PUT /api/cashier/print-config`
+- `PRINT_TYPE` constants + `PrintType` type (`printService.ts:5-12`) mirror the backend `PrintType` enum
+
+**Print triggers** — two buttons on the cashier payment screen, wired identically in both `CashPaymentScreen.tsx` and `QrPaymentScreen.tsx` (same payment step used for cash and QR tenders):
+
+| Button label | PrintType | Handler | File:line |
+|---|---|---|---|
+| "In kiểm món" | `KIEM_MON` | `handlePrint(PRINT_TYPE.kiemMon, ...)` | `CashPaymentScreen.tsx:602`, `QrPaymentScreen.tsx:653` |
+| "In tạm tính" | `TAM_TINH` | `handlePrint(PRINT_TYPE.tamTinh, ...)` | `CashPaymentScreen.tsx:603`, `QrPaymentScreen.tsx:654` |
+
+Both labels are defined in the shared `PaymentActionBar.tsx:18-19`. Each screen's local `handlePrint` (`CashPaymentScreen.tsx:531-544`, `QrPaymentScreen.tsx:474-487`) calls `enqueuePrintJob({ printType, entityType: 'TICKET', entityId: ticketId })` and surfaces failure via `notify.apiError(res)` — e.g. the `PrintJob.ConfigMissing` 409 from §6.2.3 shows up to the cashier as a toast, not a silent failure.
+
+There is no FE trigger for `KET_THUC` (final bill). The "Kết thúc" button calls `cashierTicketService.closeTicket` directly (`Operations-Management-System-FE/src/layouts/SharedTableLayout.tsx:101`), bypassing the combined close-then-print endpoint described in §13.5 — so with the default config (`print.auto_close_after_payment = false`), no final-bill print job is ever enqueued from the FE, and there is no reprint UI. See `Features_and_Screens.md` FE-54 for the corresponding requirements-side note.
+
+**Browser printing removed entirely** — commit `ff4c850` deleted `src/components/ProvisionalBillPrint/`, `src/components/FoodCheckPrint/`, and `src/components/TicketPrint/printStyles.ts` (467 lines, the last of the `window.print()`-based receipt rendering). All physical printing now goes through the queue; there is no client-side fallback if the Print Service is unreachable (see §13.6, "Cashiers cannot see job state").
+
+**Config panels** — one component, `src/components/PrintConfigPanel/PrintConfigPanel.tsx`, serves both scopes (`counterId` or `kitchenStationId` prop, mutually exclusive), listing that scope's registered printers via `listCounterPrinters`/`listKitchenStationPrinters` and saving a printer per print type via `savePrintConfig`.
+
+- **Cashier** — mounted on the clock-in screen, not the payment screen (`ClockInPanel.tsx:744-754`, route `/vao-ca`). Trigger button "Máy in" (`ClockInPanel.tsx:553-562`) is shown only when a counter is selected and the module isn't Kitchen. Configures `KIEM_MON`, `TAM_TINH`, `KET_THUC`.
+  **Why `/vao-ca` and not the payment screen**: this was a deliberate departure from the original plan. Printer mapping is per-station setup done once, not a per-transaction action, and the payment screen is unreachable without an active ticket — a cashier could not configure printers at the start of a shift if the panel lived there. The clock-in screen is where a shift begins and where `counterId` is already resolved (`ClockInPanel.tsx:85-86`).
+- **KDS** — mounted in the kitchen header (`KitchenHeader.tsx:195-201`). Trigger button is rendered only when a kitchen station is selected (`KitchenHeader.tsx:110-120`, `station ? (...) : null`). Configures `BEP` only.
+
+**Known gap**: the backend has no endpoint that reads `PrintConfig` back, so neither panel can show which printer is currently assigned — the printer `<select>` starts empty every time the panel opens, even if a mapping was already saved (documented in the component's own doc comment, `PrintConfigPanel.tsx:22-29`). A `GET /api/cashier/print-config` would fix it; it's a follow-up, not a bug to fix now.
+
 ---
 
 ## 7. Sub-feature: POS Terminal
