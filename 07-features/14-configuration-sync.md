@@ -278,7 +278,26 @@ Six closed scopes in v1:
   7. Calls `SaveChangesAsync`
   8. Returns updated response
 
-### 5.2 RoundingConfig Endpoint
+#### PATCH `api/configs` — batch update
+
+- **File**: `src/Rpom.Api/Endpoints/System/Configurations/BatchUpdateConfigValuesEndpoint.cs:14`
+- **Authorization**: `Permissions.ConfigManage`
+- **Handler**: `BatchUpdateConfigValues`
+- **Why it exists**: the ERP config window saves a whole accordion group at once. Doing that through the single-key `PUT` would fire one request per field and could leave the group half-applied if one failed.
+
+### 5.2 RoundingConfig Endpoints
+
+#### GET `api/rounding-configs`
+
+- **File**: `src/Rpom.Api/Endpoints/System/RoundingConfig/GetRoundingConfigsEndpoint.cs`
+- **Authorization**: `Permissions.ConfigView`
+- **Handler**: `GetRoundingConfigs` — lists every rounding key with its current precision, so the config UI can render the table without hardcoding the 14 keys.
+
+#### PATCH `api/rounding-configs` — batch update
+
+- **File**: `src/Rpom.Api/Endpoints/System/RoundingConfig/BatchUpdateRoundingConfigsEndpoint.cs:14`
+- **Authorization**: `Permissions.UpdateRoundingConfig`
+- **Handler**: `BatchUpdateRoundingConfigs` — same rationale as the config batch: rounding keys are edited as a set. Like the single-key update it must invalidate the rounding cache and bump `CONFIG`.
 
 #### PUT `api/rounding-configs/{keyCode}`
 
@@ -463,7 +482,7 @@ All known codes, grouped by domain:
 - `printer.copies_default` — default print copies (1)
 
 ### Printing (BOOL)
-- `print.auto_close_after_payment` — auto-create KET_THUC + close after full payment (false)
+- `print.auto_close_after_payment` — CloseTicket also enqueues the KET_THUC print job (true)
 
 ### Table Operation Lock (NUMBER)
 - `table.lock_ttl_seconds` — table lock TTL after last heartbeat (60)

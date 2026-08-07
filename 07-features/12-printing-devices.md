@@ -354,10 +354,14 @@ When a ticket is closed, `CloseTicket` first checks the `print.auto_close_after_
 (`CloseTicket.cs:237-240`). **Only if it is `"true"`** does it call `IPrintJobEnqueuer.EnqueueFinalBillAsync`
 (`CloseTicket.cs:241-244`) to enqueue a `KET_THUC` print job.
 
-This config **defaults to `false`** (`ConfigValueSeeder.cs:68`) — out of the box, closing a ticket does
-**not** auto-print the final bill; the cashier must trigger `KET_THUC` manually via §6.2.3 (which itself calls
-`CloseTicket` then enqueues). If the flag is turned on, the enqueuer looks up `PrintConfig` for
-`(CounterId, KET_THUC)`; if none is configured, it silently skips (no auto-print).
+This config **defaults to `true`** (`ConfigValueSeeder.cs:68`, changed from `false` on 2026-08-07) — out of
+the box, closing a ticket prints its final bill, which is what the FE's "Kết thúc" button relies on. Setting
+it to `false` suppresses the auto-print; the cashier then has to trigger `KET_THUC` explicitly via §6.2.3
+(which itself calls `CloseTicket` first, then enqueues).
+
+The enqueuer looks up `PrintConfig` for `(CounterId, KET_THUC)`; **if none is configured it silently skips** —
+the ticket still closes, no job is created, and nothing surfaces to the cashier. That silence is deliberate
+(§13.6): a missing printer must never block closing a bill.
 
 #### 6.2.3 Cashier-Triggered Print
 
@@ -502,7 +506,11 @@ The Operations FE (`Operations-Management-System-FE`) moved off browser printing
 
 Both labels are defined in the shared `PaymentActionBar.tsx:18-19`. Each screen's local `handlePrint` (`CashPaymentScreen.tsx:531-544`, `QrPaymentScreen.tsx:474-487`) calls `enqueuePrintJob({ printType, entityType: 'TICKET', entityId: ticketId })` and surfaces failure via `notify.apiError(res)` — e.g. the `PrintJob.ConfigMissing` 409 from §6.2.3 shows up to the cashier as a toast, not a silent failure.
 
-There is no FE trigger for `KET_THUC` (final bill). The "Kết thúc" button calls `cashierTicketService.closeTicket` directly (`Operations-Management-System-FE/src/layouts/SharedTableLayout.tsx:101`), bypassing the combined close-then-print endpoint described in §13.5 — so with the default config (`print.auto_close_after_payment = false`), no final-bill print job is ever enqueued from the FE, and there is no reprint UI. See `Features_and_Screens.md` FE-54 for the corresponding requirements-side note.
+`KET_THUC` (final bill) has no dedicated FE button, and does not need one. The "Kết thúc" button calls `cashierTicketService.closeTicket` (`Operations-Management-System-FE/src/layouts/SharedTableLayout.tsx:101`), and `CloseTicket` itself enqueues the final-bill job when `print.auto_close_after_payment` is `true` — which it is by default. Closing a ticket therefore prints its receipt.
+
+Verified end-to-end on 2026-08-07: closing ticket 10029 produced `print_jobs` row `KET_THUC / TICKET / 10029 / EPSON_QUAY1 / PENDING`, and `GET /api/print/data?type=KET_THUC&entityId=10029` returned the full payload from the `TicketInvoice` snapshot.
+
+The combined close-then-print endpoint (§13.5) remains available for a client that wants to close and print in one explicit call. There is still **no reprint UI** — reprinting a closed ticket has no FE entry point.
 
 **Browser printing removed entirely** — commit `ff4c850` deleted `src/components/ProvisionalBillPrint/`, `src/components/FoodCheckPrint/`, and `src/components/TicketPrint/printStyles.ts` (467 lines, the last of the `window.print()`-based receipt rendering). All physical printing now goes through the queue; there is no client-side fallback if the Print Service is unreachable (see §13.6, "Cashiers cannot see job state").
 
@@ -775,7 +783,7 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 | `customer_display.paid_splash_seconds` | Number | `10` | How many seconds to show "Thanh toán thành công" after QR success |
 | `device.online_threshold_seconds` | Number | `120` | `LastSeenAt` freshness threshold for IsOnline computation |
 | `printer.copies_default` | Number | `1` | Default print copies |
-| `print.auto_close_after_payment` | Bool | `false` | If true: auto-create `KET_THUC` print job + close ticket once fully paid. Seeded `false` at `ConfigValueSeeder.cs:68` — off by default, cashier must trigger `KET_THUC` manually (§6.2.3) |
+| `print.auto_close_after_payment` | Bool | `true` | When true, `CloseTicket` also enqueues the `KET_THUC` job, so closing a ticket prints its receipt. Seeded `true` at `ConfigValueSeeder.cs:68` (changed from `false` on 2026-08-07). Set `false` to require an explicit print trigger instead |
 
 ---
 

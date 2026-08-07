@@ -155,7 +155,7 @@
 | FE-51 | Cancel pending QR transactions. | Implemented |
 | FE-52 | Input customer information for VAT invoice (name, tax code, address, email) — data stored in `EInvoice` table. Provider integration out of scope. | Implemented |
 | FE-53 | Confirm payment and close ticket (OPEN > CLOSED). Blocked until paid >= total. | Implemented |
-| FE-54 | Print official (final) receipt — `KET_THUC` print type and printer assignment both exist, but **no FE control enqueues it**: the "Kết thúc" button calls `closeTicket` directly (`SharedTableLayout.tsx:101`), not the combined close-then-print endpoint. With the default config (`print.auto_close_after_payment = false`) no final-bill print job is ever created from FE, and there is no reprint UI. | Partial (backend supports it; no FE trigger, no reprint) |
+| FE-54 | Print official (final) receipt via the PrintJob queue. The "Kết thúc" button calls `closeTicket` (`SharedTableLayout.tsx:101`), and `CloseTicket` enqueues the `KET_THUC` job itself because `print.auto_close_after_payment` is seeded `true` — closing a ticket prints its receipt. Verified end-to-end 2026-08-07. **Reprinting a closed ticket has no FE entry point.** | Partial (print on close works; no reprint UI) |
 | FE-55 | View ticket history (closed, cancelled, merged). | Implemented |
 | ~~FE-56~~ | *(Reopen a closed bill — removed. CLOSED and CANCELLED are hard terminal.)* | Removed |
 
@@ -316,7 +316,7 @@ Cashier uses the same floor plan and menu screens as Subsystem 2, plus:
 | SC-409 | Multi-Transaction Tracker | FE-48 | Implemented |
 | SC-410 | VAT Invoice Info Form (name, tax code, address, email) | FE-52 | Implemented |
 | SC-411 | Payment Confirmation & Close | FE-53 | Implemented |
-| SC-412 | Receipt Print / Reprint | FE-54 | Partial (no FE trigger, no reprint — see FE-54) |
+| SC-412 | Receipt Print / Reprint | FE-54 | Partial (prints on close; no reprint — see FE-54) |
 | SC-413 | Ticket History List | FE-55 | Implemented |
 | SC-414 | Out of Stock Alert Banner (same as SC-209) | FE-32 | Implemented |
 
