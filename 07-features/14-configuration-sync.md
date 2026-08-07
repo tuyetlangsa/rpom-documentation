@@ -482,7 +482,12 @@ All known codes, grouped by domain:
 - `printer.copies_default` — default print copies (1)
 
 ### Printing (BOOL)
-- `print.auto_close_after_payment` — CloseTicket also enqueues the KET_THUC print job (true)
+- `print.auto_print_on_close` — CloseTicket also enqueues the KET_THUC print job (true). Renamed 2026-08-07
+  from `print.auto_close_after_payment` — the old name was wrong; it gates the print, not a close (nothing
+  ever closed a ticket via this flag). The retired row survives as an orphan on existing databases; see
+  `07-features/12-printing-devices.md` §6.2.2 for the migration note.
+- `pos.auto_close_on_full_payment` — POS closes the ticket automatically once fully paid; read by the FE via
+  `GET /api/cashier/pos-settings`, not by the backend (false)
 
 ### Table Operation Lock (NUMBER)
 - `table.lock_ttl_seconds` — table lock TTL after last heartbeat (60)

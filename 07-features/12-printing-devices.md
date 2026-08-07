@@ -19,6 +19,13 @@ flow, why `KET_THUC` reads an immutable snapshot, why templates moved out of the
 accepted trade-off — is recorded in `Rpom-backend/docs/superpowers/specs/2026-08-06-print-decisions-design.md`.
 This document reflects the result of that design; read the spec for the "why."
 
+**Follow-up (2026-08-07)**: closing a ticket, printing its final bill, and reprinting a closed bill were
+split into three independent mechanisms — one misnamed config (`print.auto_close_after_payment`, which
+never closed anything) is retired in favour of two correctly-named ones, and the enqueue endpoint no longer
+closes the ticket, which is what makes reprint possible. Rationale:
+`Rpom-backend/docs/superpowers/specs/2026-08-07-final-bill-print-flow-design.md`. §6.2.2, §6.2.3, §6.5,
+§11.2 and §12 below reflect this change.
+
 ---
 
 ## 2. Entity Map
@@ -350,18 +357,39 @@ Note: `EnqueueKitchenJobsAsync` does NOT call `SaveChanges`. The calling handler
 
 #### 6.2.2 Final Bill (auto on CloseTicket, config-gated)
 
-When a ticket is closed, `CloseTicket` first checks the `print.auto_close_after_payment` config value
-(`CloseTicket.cs:237-240`). **Only if it is `"true"`** does it call `IPrintJobEnqueuer.EnqueueFinalBillAsync`
-(`CloseTicket.cs:241-244`) to enqueue a `KET_THUC` print job.
+**Config renamed 2026-08-07**: `print.auto_close_after_payment` → `print.auto_print_on_close`
+(`ConfigCodes.cs:50`). The old name was simply wrong — despite reading as "auto-close the ticket once
+payment is complete," it never closed anything. Its only consumer was, and still is, **inside**
+`CloseTicket` itself, after the ticket is already closing; it gates whether the print job is enqueued, not
+whether the ticket closes. No payment handler has ever called `CloseTicket`. The rename makes the constant
+say what it does: **this flag gates the print, not the close.** See design spec
+`2026-08-07-final-bill-print-flow-design.md` §1.1 for the full history of the naming error.
 
-This config **defaults to `true`** (`ConfigValueSeeder.cs:68`, changed from `false` on 2026-08-07) — out of
-the box, closing a ticket prints its final bill, which is what the FE's "Kết thúc" button relies on. Setting
-it to `false` suppresses the auto-print; the cashier then has to trigger `KET_THUC` explicitly via §6.2.3
-(which itself calls `CloseTicket` first, then enqueues).
+When a ticket is closed, `CloseTicket` checks the `print.auto_print_on_close` config value
+(`CloseTicket.cs:236-240`). **Only if it is `"true"`** does it call `IPrintJobEnqueuer.EnqueueFinalBillAsync`
+(`CloseTicket.cs:242-244`) to enqueue a `KET_THUC` print job.
+
+This config **defaults to `true`** (`ConfigValueSeeder.cs:68-69`) — out of the box, closing a ticket prints
+its final bill, which is what the FE's "Kết thúc" button relies on. Setting it to `false` suppresses the
+auto-print; the cashier then has to trigger `KET_THUC` explicitly via §6.2.3 — which, since 2026-08-07, is a
+pure enqueue that does not touch ticket status.
 
 The enqueuer looks up `PrintConfig` for `(CounterId, KET_THUC)`; **if none is configured it silently skips** —
 the ticket still closes, no job is created, and nothing surfaces to the cashier. That silence is deliberate
 (§13.6): a missing printer must never block closing a bill.
+
+**Migration note**: on an existing database the retired `print.auto_close_after_payment` row is not deleted —
+`ConfigValueSeeder` is additive, never destructive — it simply becomes an orphan that nothing reads anymore.
+`print.auto_print_on_close` is inserted fresh with its default `true`. A deployment that had deliberately set
+the old flag to `false` (to suppress auto-print) will find auto-print **back on** after this change, because
+the new row is seeded independently of the old row's value. Anyone in that situation must set
+`print.auto_print_on_close` to `false` to restore the previous behaviour.
+
+**New, independent config**: `pos.auto_close_on_full_payment` (`ConfigCodes.cs:57`), seeded `false`
+(`ConfigValueSeeder.cs:70-71`). This is the flag that actually answers "should the ticket close itself when
+paid?" — and it is read by the **FE**, not the backend (see §6.5). Seeded off deliberately: closing is
+destructive and irreversible (no reopen handler exists), so the default keeps it a deliberate cashier
+action.
 
 #### 6.2.3 Cashier-Triggered Print
 
@@ -369,9 +397,24 @@ the ticket still closes, no job is created, and nothing surfaces to the cashier.
 **Permission**: `print:trigger`
 **Handler**: `EnqueuePrintJob.cs`
 
-Used for `TAM_TINH` (provisional bill), `KIEM_MON` (item-check slip), or manual `KET_THUC` (the default flow when auto-close is off, per §6.2.2). `EnqueuePrintJob.Handler` accepts exactly these three types (`EnqueuePrintJob.cs:29-34`) — `BEP` is rejected here because kitchen jobs only ever come from `SendOrder` via `PrintJobEnqueuer` (§6.2.1), never a direct cashier trigger.
+Used for `TAM_TINH` (provisional bill), `KIEM_MON` (item-check slip), and `KET_THUC` (final bill — both the
+manual "In kết thúc" trigger and reprint of an already-closed ticket, per §6.5). `EnqueuePrintJob.Handler`
+accepts exactly these three types (`EnqueuePrintJob.cs:29-34`) — `BEP` is rejected here because kitchen jobs
+only ever come from `SendOrder` via `PrintJobEnqueuer` (§6.2.1), never a direct cashier trigger.
 
-**Special logic for KET_THUC**: the endpoint first calls `CloseTicket` (`EnqueuePrintJobEndpoint.cs:24-34`) to close the ticket, then enqueues the print job. For `TAM_TINH` and `KIEM_MON`, it skips the close step.
+**This is now a pure enqueue (changed 2026-08-07).** The close-then-print branch that used to call
+`CloseTicket` before enqueueing `KET_THUC` was deleted from `EnqueuePrintJobEndpoint.cs`; the endpoint stamps
+the printer from `PrintConfig` and inserts a `PENDING` job, nothing else. `EnqueuePrintJob.Handler` has no
+ticket-status check anywhere in it (`EnqueuePrintJob.cs:16-56`) — it works identically whether the ticket is
+OPEN or CLOSED.
+
+**Why this matters for reprint**: a reprint targets a ticket that is already `CLOSED`, and `CloseTicket.cs:53`
+rejects any ticket that is not `OPEN` (`TicketErrors.NotOpen`). As long as this endpoint called `CloseTicket`
+first, reprinting a closed bill was structurally impossible — the close call would fail every time before the
+print job was ever created. Deleting the close step is what makes §6.5's "In lại" button work at all. The old
+branch had no callers to begin with: no FE code ever sent `KET_THUC` to this endpoint expecting a close: the
+real close flow always went through the dedicated `POST /api/cashier/tickets/{id}/close` endpoint plus
+§6.2.2's auto-print.
 
 The counter is derived server-side from `Ticket.CounterId` (denormalized), not from the request (`EnqueuePrintJob.cs:38-41`). This prevents a cashier from printing another counter's bill.
 
@@ -497,20 +540,29 @@ The Operations FE (`Operations-Management-System-FE`) moved off browser printing
 - `savePrintConfig` (`printService.ts:70-74`) → `PUT /api/cashier/print-config`
 - `PRINT_TYPE` constants + `PrintType` type (`printService.ts:5-12`) mirror the backend `PrintType` enum
 
-**Print triggers** — two buttons on the cashier payment screen, wired identically in both `CashPaymentScreen.tsx` and `QrPaymentScreen.tsx` (same payment step used for cash and QR tenders):
+**Print triggers** — three buttons on the cashier payment screen, wired identically in both `CashPaymentScreen.tsx` and `QrPaymentScreen.tsx` (same payment step used for cash and QR tenders):
 
 | Button label | PrintType | Handler | File:line |
 |---|---|---|---|
 | "In kiểm món" | `KIEM_MON` | `handlePrint(PRINT_TYPE.kiemMon, ...)` | `CashPaymentScreen.tsx:602`, `QrPaymentScreen.tsx:653` |
 | "In tạm tính" | `TAM_TINH` | `handlePrint(PRINT_TYPE.tamTinh, ...)` | `CashPaymentScreen.tsx:603`, `QrPaymentScreen.tsx:654` |
+| "In kết thúc" | `KET_THUC` | `handlePrint(PRINT_TYPE.ketThuc, ...)` | `CashPaymentScreen.tsx:620`, `QrPaymentScreen.tsx:672` |
 
-Both labels are defined in the shared `PaymentActionBar.tsx:18-19`. Each screen's local `handlePrint` (`CashPaymentScreen.tsx:531-544`, `QrPaymentScreen.tsx:474-487`) calls `enqueuePrintJob({ printType, entityType: 'TICKET', entityId: ticketId })` and surfaces failure via `notify.apiError(res)` — e.g. the `PrintJob.ConfigMissing` 409 from §6.2.3 shows up to the cashier as a toast, not a silent failure.
+Button labels are defined in the shared `PaymentActionBar.tsx`. Each screen's local `handlePrint` (`CashPaymentScreen.tsx:531-544`, `QrPaymentScreen.tsx:474-487`) calls `enqueuePrintJob({ printType, entityType: 'TICKET', entityId: ticketId })` and surfaces failure via `notify.apiError(res)` — e.g. the `PrintJob.ConfigMissing` 409 from §6.2.3 shows up to the cashier as a toast, not a silent failure.
 
-`KET_THUC` (final bill) has no dedicated FE button, and does not need one. The "Kết thúc" button calls `cashierTicketService.closeTicket` (`Operations-Management-System-FE/src/layouts/SharedTableLayout.tsx:101`), and `CloseTicket` itself enqueues the final-bill job when `print.auto_close_after_payment` is `true` — which it is by default. Closing a ticket therefore prints its receipt.
+**"In kết thúc" was a dead button before 2026-08-07.** `PaymentActionBar.tsx` always had a `print-finish` entry in its `ACTIONS` list, labelled "In & kết thúc," with a disabled rule gated on `canCloseTicket` — but its `onClick` fell through to `undefined`; there was no prop to wire it to. Pressing it did nothing. It is now relabelled "In kết thúc" (`PaymentActionBar.tsx:20`), takes a new `onPrintFinal` prop (`PaymentActionBar.tsx:30`), and is gated on `print:trigger` instead of `ticket:close` (`PaymentActionBar.tsx:44`, `canPrint = can(PERMISSIONS.PRINT_TRIGGER)`) — a print action should require the print permission, not the close permission. Both payment screens wire it to `handlePrint(PRINT_TYPE.ketThuc, ...)` (table above), which is the same pure-enqueue call as the other two buttons and does not close the ticket.
 
-Verified end-to-end on 2026-08-07: closing ticket 10029 produced `print_jobs` row `KET_THUC / TICKET / 10029 / EPSON_QUAY1 / PENDING`, and `GET /api/print/data?type=KET_THUC&entityId=10029` returned the full payload from the `TicketInvoice` snapshot.
+**"In lại" (reprint)** — new button in `TicketDetailPanel.tsx` (mounted on `TicketListPage`, the ticket-history screen). `handleReprint` (`TicketDetailPanel.tsx:30-46`) calls the identical `enqueuePrintJob({ printType: PRINT_TYPE.ketThuc, entityType: 'TICKET', entityId: ticketId })`, gated on `print:trigger` (`canPrint`, `TicketDetailPanel.tsx:25`). This works specifically because §6.2.3's endpoint no longer closes: a ticket on this list is already `CLOSED`, and a close-then-print endpoint would reject it every time.
 
-The combined close-then-print endpoint (§13.5) remains available for a client that wants to close and print in one explicit call. There is still **no reprint UI** — reprinting a closed ticket has no FE entry point.
+**Auto-close on full payment** — both payment screens read `pos.auto_close_on_full_payment` via the new `getPosSettings()` call on mount (`CashPaymentScreen.tsx:117-124`, `QrPaymentScreen.tsx:171-178`; default `false` if the call fails, so a transient error just means the cashier closes manually). When the flag is on:
+- `CashPaymentScreen.tsx:538` — after a successful cash payment, if `isFullyPaid && autoCloseOnFullPayment` (and not a refund), it calls `handleFinish()` — the same function the "Kết thúc" button calls.
+- `QrPaymentScreen.tsx:276` — inside `showQrSuccess` (the QR-success handler, `QrPaymentScreen.tsx:254`), if `data.isFullyPaid && autoCloseOnFullPayment`, it calls the `onFinishTicket` prop.
+
+Either path lands on the same `POST /api/cashier/tickets/{id}/close` call the manual button uses, so §6.2.2's auto-print behaviour follows automatically — closing via this flag still prints the final bill if `print.auto_print_on_close` is on. The FE, not the backend, owns this decision (design spec §2.1): no payment handler closes a ticket server-side.
+
+Verified end-to-end on 2026-08-07: closing ticket 10029 produced `print_jobs` row `KET_THUC / TICKET / 10029 / EPSON_QUAY1 / PENDING`, and `GET /api/print/data?type=KET_THUC&entityId=10029` returned the full payload from the `TicketInvoice` snapshot. Separately, `POST /api/print/jobs` with `KET_THUC` against ticket 10029 while its status was `CLOSED` succeeded (`{"printJobId":3,"printerName":"EPSON_QUAY1"}`), producing a second job row for the same ticket alongside the auto-print job — confirming reprint against a closed ticket now works.
+
+The combined close-then-print endpoint described in §13.5 no longer exists — see that section for why it was removed.
 
 **Browser printing removed entirely** — commit `ff4c850` deleted `src/components/ProvisionalBillPrint/`, `src/components/FoodCheckPrint/`, and `src/components/TicketPrint/printStyles.ts` (467 lines, the last of the `window.print()`-based receipt rendering). All physical printing now goes through the queue; there is no client-side fallback if the Print Service is unreachable (see §13.6, "Cashiers cannot see job state").
 
@@ -737,6 +789,15 @@ Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 | PUT | `/api/cashier/print-config` | `print:config_manage` | `SavePrintConfig` | `SavePrintConfigEndpoint.cs` |
 | GET | `/api/cashier/printers?counterId=` | `print:config_manage` | `GetCounterPrinters` | `GetCounterPrintersEndpoint.cs` |
 | GET | `/api/kitchen/printers?kitchenStationId=` | `print:config_manage` | `GetKitchenStationPrinters` | `GetKitchenStationPrintersEndpoint.cs` |
+| GET | `/api/cashier/pos-settings` | `print:config_manage` | `GetPosSettings` | `GetPosSettingsEndpoint.cs` |
+
+**Why `GetPosSettings` exists instead of reusing `GET /api/configs`** (added 2026-08-07): `GET /api/configs`
+requires `config:view`, a Manager/Owner permission, and returns all 69 config rows — including
+`azure_openai.api_key`, `einvoice.password` and `email.smtp_password`. Granting a cashier `config:view` just
+so the POS can read one boolean (`autoCloseOnFullPayment`) would expose every secret in the table. This
+endpoint returns only `{ "autoCloseOnFullPayment": false }` and reuses `print:config_manage` — cashiers
+already hold it for the printer picker (§4.1), and this serves the same screen family. New POS-facing flags
+belong in this response going forward, not in a widened `/api/configs`.
 
 ### 11.3 POS Terminals — ERP
 
@@ -783,7 +844,13 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 | `customer_display.paid_splash_seconds` | Number | `10` | How many seconds to show "Thanh toán thành công" after QR success |
 | `device.online_threshold_seconds` | Number | `120` | `LastSeenAt` freshness threshold for IsOnline computation |
 | `printer.copies_default` | Number | `1` | Default print copies |
-| `print.auto_close_after_payment` | Bool | `true` | When true, `CloseTicket` also enqueues the `KET_THUC` job, so closing a ticket prints its receipt. Seeded `true` at `ConfigValueSeeder.cs:68` (changed from `false` on 2026-08-07). Set `false` to require an explicit print trigger instead |
+| `print.auto_print_on_close` | Bool | `true` | **Renamed 2026-08-07 from `print.auto_close_after_payment`** (old name was wrong — it never closed anything). When true, `CloseTicket` also enqueues the `KET_THUC` job, so closing a ticket prints its receipt. Seeded at `ConfigValueSeeder.cs:68-69`. Set `false` to require an explicit "In kết thúc" print trigger instead (§6.2.3) |
+| `pos.auto_close_on_full_payment` | Bool | `false` | New 2026-08-07. Read by the FE via `GET /api/cashier/pos-settings` (§11.2): when a ticket becomes fully paid, the POS closes it automatically instead of waiting for the "Kết thúc" button. Nothing on the backend acts on this — the FE calls the same close endpoint the button calls. Seeded `false` at `ConfigValueSeeder.cs:70-71`; closing is irreversible (no reopen handler), so the default keeps it a deliberate cashier action |
+
+**Migration note**: on an existing database, the retired `print.auto_close_after_payment` row is left in place
+as an orphan — the seeder never deletes rows — while `print.auto_print_on_close` is inserted fresh with
+default `true`. A deployment that had previously set the old flag to `false` will see auto-print turn back on
+after this change and must explicitly set the new flag to `false` to restore the old behaviour. See §6.2.2.
 
 ---
 
@@ -838,16 +905,25 @@ Defined in `ConfigCodes.cs` (lines 29-38) and seeded in `ConfigValueSeeder.cs`:
 - `CustomerDisplay.LastSeenAt` is updated on every poll call (`PollCustomerDisplayState.cs:76`), which already runs every ~2-3 seconds — that's already a heartbeat.
 - `PosTerminal.LastSeenAt` is updated when creating a QR payment (`TicketPaymentDetail` with `PosTerminalId`). A dedicated heartbeat would add little value because a terminal that is not processing QR payments is still functional (cash transactions don't need a heartbeat). The threshold-based `IsOnline` is a best-effort indicator anyway.
 
-### 13.5 Why Automatic KET_THUC Close Before Print
+### 13.5 Why Automatic KET_THUC Close Before Print — SUPERSEDED 2026-08-07
 
-**Chosen**: the `EnqueuePrintJob` endpoint for KET_THUC first calls `CloseTicket`, then enqueues the print job.
-**Rejected**: require the client to call CloseTicket first, then enqueue separately.
+**This decision was reversed.** What follows is kept for history; do not implement against it.
 
-**Rationale**:
-- Atomicity: the close-and-print sequence should be a single user action ("In ket thuc"). Having two separate buttons or calls creates a window where the ticket is closed but not printed (and reprinting would require finding the closed ticket).
-- The `EnqueuePrintJobEndpoint.cs` orchestrates this: `CloseTicket` handler, then `EnqueuePrintJob` handler. If CloseTicket fails, the print is never enqueued.
+**Was chosen**: the `EnqueuePrintJob` endpoint for KET_THUC first called `CloseTicket`, then enqueued the print job.
 
-**Evidence**: `EnqueuePrintJobEndpoint.cs` lines 24-34 — `POST /api/print/jobs` checks `request.PrintType == KET_THUC && request.EntityType == TICKET`, sends `CloseTicket.Command`, and only on success sends `EnqueuePrintJob.Command`.
+**Original rationale**: atomicity — the close-and-print sequence should be a single user action ("In kết
+thúc"), and having two separate calls creates a window where the ticket is closed but not printed.
+
+**Why it was reversed**: this made reprint structurally impossible. `CloseTicket.cs:53` rejects any ticket
+that is not `OPEN`; a reprint target is, by definition, already `CLOSED`. The one endpoint that could enqueue
+a reprint therefore always refused to. It also turned out the atomicity concern was moot in practice — grep
+found no FE caller that ever relied on this endpoint to close; the real "Kết thúc" flow always went through
+the dedicated close endpoint (§6.2.2). The close-then-print branch had, in effect, no user.
+
+**Now**: `POST /api/print/jobs` is a pure enqueue for all three cashier-triggered types (§6.2.3). Closing is
+its own action — the "Kết thúc" button, or the new `pos.auto_close_on_full_payment` flag (§6.5) — and
+`CloseTicket` enqueues the final bill itself via `print.auto_print_on_close` (§6.2.2). See design spec
+`2026-08-07-final-bill-print-flow-design.md` §1.2, §2.3.
 
 ### 13.6 Accepted Trade-offs (2026-08-06 Print Rework)
 
