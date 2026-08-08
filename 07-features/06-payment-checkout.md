@@ -247,11 +247,11 @@ e-Invoice (Hoa don dien tu) request. 1:1 specialization of Ticket — PK = FK = 
 | `ServiceChargeVatPercent` | `decimal` | Snapshot from Area | `Ticket.cs:79` |
 | `VatAmount` | `decimal` | — | `Ticket.cs:90` |
 | `TotalAmount` | `decimal` | Subtotal - DiscountAmount + SC + VAT | `Ticket.cs:93` |
-| `RoundingAdjustment` | `decimal` | Rounding error: TotalAmount - (Subtotal - Discount + SC + VAT) | `Ticket.cs:96` |
-| `PaidAmount` | `decimal` | Σ TicketPaymentDetail.Amount for SUCCESS rows | `Ticket.cs:99` |
-| `RefundAmount` | `decimal` | MAX(0, PaidAmount - TotalAmount) — overpay to be refunded | `Ticket.cs:102` |
-| `ChangeAmount` | `decimal` | Cash change given back (only relevant when overpaid in cash) | `Ticket.cs:105` |
-| `Version` | `int` | Optimistic concurrency | `Ticket.cs:122` |
+| `RoundingAdjustment` | `decimal` | Rounding error: TotalAmount - (Subtotal - Discount + SC + VAT) | `Ticket.cs:106` |
+| `PaidAmount` | `decimal` | Σ TicketPaymentDetail.Amount for SUCCESS rows | `Ticket.cs:109` |
+| `RefundAmount` | `decimal` | MAX(0, PaidAmount - TotalAmount) — **still owed back** to the customer, not "already refunded". Returns to 0 once the refund is settled. Derived, never assigned per transaction | `Ticket.cs:112` |
+| `ChangeAmount` | `decimal` | **Total** cash handed back over the ticket's life = \|Σ negative SUCCESS payment rows\| — change **and** refunds combined. Derived | `Ticket.cs:121` |
+| `Version` | `int` | Optimistic concurrency | `Ticket.cs:138` |
 
 ### 2.8 DiscountPolicy
 
@@ -315,16 +315,35 @@ Condition rows for a DiscountPolicy. Field usage depends on parent's `DiscountTy
 1. **Line 1** — `TicketPaymentDetail` with `Amount = ReceivedAmount` and `Status = SUCCESS` (immediate settlement).
 2. **Line 2** — if `ReceivedAmount > Amount` (change due), a **second** `TicketPaymentDetail` with `Amount = -changeAmount` and `Status = SUCCESS`, linked via `ParentPaymentDetailId`. This negative line represents the cash given back to the customer (e.g. customer gave 500k for a 380k bill: line1=+500k, line2=-120k change).
 3. Both lines are created in the same `SaveChangesAsync` call.
-4. After save: `RefreshPaymentTotalsService.RefreshAsync` recalculates `Ticket.PaidAmount` and `Ticket.RefundAmount`.
+4. After save: `RefreshPaymentTotalsService.RefreshAsync` recalculates `Ticket.PaidAmount`, `Ticket.RefundAmount` **and** `Ticket.ChangeAmount` — all three are derived from the payment rows.
 
-**Change calculation** (`CreateCashPayment.cs:129`):
+**Change calculation** (`RefreshPaymentTotalsService.cs:25-33`):
 ```
-changeAmount = receivedAmount - amount
-Ticket.ChangeAmount = changeAmount
+Ticket.ChangeAmount = |Σ Amount|  WHERE Status = SUCCESS AND Amount < 0
 ```
+The handler's local `changeAmount = receivedAmount - amount` (`CreateCashPayment.cs:132`) is used only to create the paired negative line and to fill the response — it is **not** written to the ticket. Assigning per transaction used to break three ways: a later exact payment overwrote an earlier transaction's change, a QR payment left a stale cash figure behind, and deleting the payment left the field orphaned. Deriving it fixes all three, because a deleted row is no longer `SUCCESS`.
 
 **Refund transaction** (`CreateCashPayment.cs:107-126`):
-When `Amount = 0` and `ReceivedAmount < 0`, this is a pure refund transaction (cashier manually gives money back, e.g. for an overpaid QR that the webhook already recorded). The negative `ReceivedAmount` becomes a single `TicketPaymentDetail` with a negative `Amount`. This decreases `PaidAmount` correspondingly.
+When `Amount = 0` and `ReceivedAmount < 0`, this is a pure refund transaction — the cashier hands cash back for an overpaid bill. Validator enforces the shape (`Amount >= 0`, and `ReceivedAmount < 0` exactly when `Amount = 0`), so **a negative `Amount` is rejected**: the refund goes in `ReceivedAmount`.
+
+`isRefund` skips the `NothingToPay` and `AmountExceedsRemaining` guards — necessary, because an overpaid ticket has `TotalAmount - PaidAmount <= 0` and a normal payment would be rejected. It produces one negative `TicketPaymentDetail` with no `ParentPaymentDetailId`, which lowers `PaidAmount` and clears `RefundAmount`.
+
+Two kinds of negative row therefore exist, distinguished by the parent link:
+
+| Row | `ParentPaymentDetailId` | Meaning |
+|---|---|---|
+| Change | set (`CreateCashPayment.cs:170`) | cash back within one transaction |
+| Refund | `null` | cash back for an overpaid bill |
+
+Both count toward `ChangeAmount` — it is deliberately the merged total of cash handed back.
+
+**Invariant the printed bill relies on.** On a closed ticket `PaidAmount == TotalAmount` exactly, because `CloseTicket` rejects both underpayment (`Ticket.NotFullyPaid`) and overpayment (`Ticket.RefundOutstanding`). Therefore:
+
+```
+(Σ positive payment rows) − TotalAmount == ChangeAmount
+```
+
+Asserted by `CreateCashPaymentChangeAmountTests.Refund_AddsToChangeAmount_AndNeverGoesNegative`. Note it holds only for a **settled** ticket — a provisional bill on an open ticket will not satisfy it. `GetPrintData` currently exposes `PaidAmount` (the net) and `ChangeAmount` but **not** the gross positive sum, so a template must add up the positive `PaymentLine[]` itself to print "khách đưa".
 
 **Error codes** (`PaymentErrors.cs`):
 - `Payment.TicketNotFound` — "Khong tim thay hoa don nay."
@@ -460,10 +479,20 @@ Webhook received → PaymentTransaction created (UNMATCHED)
 
 Returns:
 - Ticket totals: `TotalAmount`, `PaidAmount`, `RemainingAmount`, `RefundAmount`, `IsFullyPaid`
+
+**`RemainingAmount` is clamped at 0 everywhere.** An overpaid ticket owes nothing more; the excess belongs to `RefundAmount`. The payment endpoints (`CreateCashPayment`, `CreateQrPayment`, `GetTicketPayments`, `DeleteCashPayment`) always clamped, but three read endpoints did not and returned a negative figure that the cashier screen rendered in red as if money were still due. Now clamped in `GetTicketDetails.cs:272`, `GetTicketsOnTable.cs:146`, `ListTickets.cs:147`.
 - All `TicketPaymentDetail` rows (excluding `DELETED` soft-deleted ones)
 - Each payment includes its matched `PaymentTransaction` rows (for QR payments — the bank transfer audit trail)
 
 Used by both the FE payment screen (to display transaction history) and the CloseTicket validation.
+
+### 5.1 Get Ticket Invoice Lines
+
+**Endpoint**: `GET api/cashier/tickets/{ticketId:long}/invoice-lines`
+**Permission**: `ticket:view_detail` (`Permissions.TicketViewDetail`)
+**Handler**: `GetTicketInvoiceLines` — resolves the ticket's `TicketInvoice` snapshot, then returns its `TicketInvoiceLine` rows (`GetTicketInvoiceLines.cs:35-36`).
+
+Reads the **frozen snapshot** written at CloseTicket (§2.5), not the live `TicketItemSum` buckets. That is the point: reprinting a closed bill must show what was billed at the time, even if the item has since been renamed or repriced. For an open ticket use `GetTicketDetails.itemDetails` instead.
 
 ---
 
@@ -488,6 +517,8 @@ PENDING ──────> PUBLISHING ──────> PUBLISHED   (trang_th
 ### 5A.2 Publish worker
 
 A background worker scans every `einvoice.poll_interval_seconds` (15s) and publishes PENDING invoices once `einvoice.publish_delay_minutes` (5) has elapsed since close — the grace window in which the cashier can still fix buyer details. Failed publishes retry up to `einvoice.max_retry` (5). Toggle the whole feature with `einvoice.enabled` (default false).
+
+**Implementation**: Quartz `EInvoicePublishJob` (`ConfigureEInvoicePublishJob.cs:18` — simple schedule, 15s interval, repeat forever) sends `ProcessPendingEInvoices.Command`. The handler takes up to `BatchSize = 50` rows per tick, and also re-checks rows stuck in `PUBLISHING` for longer than `StuckThreshold = 2 minutes` — crash recovery, so an invoice whose publish died mid-flight is not left hanging in a non-terminal state forever.
 
 ### 5A.3 Endpoints (all under `api/cashier/einvoice*`)
 
@@ -606,8 +637,11 @@ Every time `TicketRecomputeService.RecomputeAsync` runs (`TicketRecomputeService
 2. Table lock held
 3. Cash drawer is OPEN at the ticket's counter (`TicketErrors.NoOpenCashDrawer`)
 4. No PENDING payments (`PaymentErrors.PendingPaymentExists`)
-5. Fully paid: `TotalAmount - PaidAmount <= 0` (`TicketErrors.NotFullyPaid` — "Hoa don chua thanh toan du -- khong the dong.")
-6. No PROCESSING orders (items cooking in kitchen) (`TicketErrors.HasProcessingOrder`)
+5. Not underpaid: `TotalAmount - PaidAmount > 0` → `TicketErrors.NotFullyPaid`
+6. **Not overpaid**: `PaidAmount - TotalAmount > 0` → `TicketErrors.RefundOutstanding` — "Khách đã trả thừa so với tổng tiền hoá đơn — hãy hoàn lại phần chênh lệch cho khách trước khi đóng."
+7. No PROCESSING orders (items cooking in kitchen) (`TicketErrors.HasProcessingOrder`)
+
+Guards 5 and 6 together mean a ticket can close **only** when `PaidAmount == TotalAmount` exactly. Guard 6 closes a real hole: previously only underpayment was blocked, so applying a discount to an already-settled bill let the ticket close while the restaurant still owed the customer money, with nothing recording the debt (`RefundAmount` is only meaningful on an OPEN ticket). Covered by `CloseTicketEInvoiceTests.CloseTicket_WhenCustomerOverpaid_IsRejected`.
 
 **Auto-cancel of remaining orders** (`CloseTicket.cs:80-105`):
 - Any DRAFT or SENT (not yet PROCESSING) orders are auto-cancelled
@@ -693,11 +727,17 @@ RoundingAdjustment = Total - (Subtotal - DiscountAmount + ServiceCharge + Vat)  
 
 ### 9.3 Refresh Payment Totals
 
-`RefreshPaymentTotalsService.RefreshAsync` (`RefreshPaymentTotalsService.cs:12-23`):
-- Sums `TicketPaymentDetail.Amount` WHERE `Status = SUCCESS`
-- Sets `Ticket.PaidAmount = sum`
-- Sets `Ticket.RefundAmount = Max(0, PaidAmount - TotalAmount)`
-- Called after every payment mutation (create, delete, webhook settle)
+`RefreshPaymentTotalsService.RefreshAsync` (`RefreshPaymentTotalsService.cs:12-35`) — the single writer of all three derived money fields:
+- Sets `Ticket.PaidAmount` = Σ `Amount` WHERE `Status = SUCCESS`
+- Sets `Ticket.RefundAmount` = `Max(0, PaidAmount - TotalAmount)`
+- Sets `Ticket.ChangeAmount` = \|Σ `Amount`\| WHERE `Status = SUCCESS AND Amount < 0`
+- Called after every payment mutation: `CreateCashPayment`, `CreateQrPayment`, `DeleteCashPayment`
+
+Two flows bypass it and must be kept in mind:
+- `HandleSePayWebhook.cs:141` updates `PaidAmount` incrementally (`PaidAmount += payment.Amount`) instead of calling this service, so `RefundAmount` and `ChangeAmount` are not refreshed there. Harmless today because a webhook settles an exact-amount QR row and creates no negative row.
+- `CancelPendingPayment` only flips a PENDING row to CANCELLED; PENDING rows never counted toward `PaidAmount`, so no refresh is needed.
+
+**`RefundAmount` is also refreshed when the total moves, not just when payments move.** `TicketRecomputeService` recomputes it at the end of every recompute (`TicketRecomputeService.cs:136`) using `Max(0, PaidAmount - TotalAmount)` — the same formula, reading the already-loaded `PaidAmount` rather than re-summing. Without this, discounting an already-settled ticket dropped `TotalAmount` below `PaidAmount` while `RefundAmount` stayed pinned at 0, so the cashier got no signal that money was owed back. Every path that moves `TotalAmount` funnels through this one service — discount applied or removed, item cancelled, item added that triggers a larger discount, table transfer changing the service charge — so no per-case handling is needed. Covered by `TicketRecomputeIntegrationTests` and `PricingIntegrationTests.TotalDropsBelowPaidAmount_SurfacesRefundDue_WithoutMovingMoney`.
 
 ---
 
@@ -736,16 +776,40 @@ The main payment UI component (`CashPaymentScreen.tsx`, ~632 lines) orchestrates
 2. **Discount voucher section** — lists manual-apply policies (`!isAutoApply`), allows select/remove (`PaymentVoucherSection.tsx`)
 3. **Cash entry** — "Thanh toan" and "Khach dua" fields (`PaymentCashFields` in `PaymentEntryColumn.tsx`)
 4. **Keypad** — numeric entry, quick amounts (10K/20K/50K/100K/200K/500K), "Con thu" fill-remaining button (`PaymentKeypad.tsx`)
-5. **Summary sidebar** — bill breakdown (tien hang, giam gia, phi phuc vu, VAT, tong tien, con phai thu, thanh toan, khach dua, tien thoi) (`PaymentSummarySidebar.tsx`)
+5. **Summary sidebar** — bill breakdown (tien hang, giam gia, phi phuc vu, VAT, tong tien, **con phai thu, can hoan khach**, thanh toan, khach dua, tien thoi) (`PaymentSummarySidebar.tsx`)
 6. **Action bar** — History, Print check, Print provisional, Finish, Print & finish (`PaymentActionBar.tsx`)
+
+**"Còn phải thu" and "Cần hoàn khách" always render side by side**, showing an amount or 0 — never conditionally hidden, so the cashier can see at a glance which direction the ticket is out of balance. They are mutually exclusive because the backend clamps both at 0.
+
+### 11.2 Refund mode
+
+When the response carries `refundAmount > 0` the screen switches to refund entry (`CashPaymentScreen.tsx:192-206`), matching the backend contract `Amount = 0` + `ReceivedAmount < 0`:
+
+| Field | Behaviour |
+|---|---|
+| Thanh toán | locked at **0**, read-only, not focusable |
+| Khách đưa | relabelled **"Hoàn cho khách"**, the only editable field, value always **negative** |
+| Tiền thối | locked at **0** |
+
+The numeric keypad types digits only, so the input keeps the **magnitude** and the sign is applied when deriving the value (`-Math.abs(...)`). That makes a wrong sign impossible without adding a `±` key. The "Còn thu" quick button fills `refundDue` instead of `remaining`.
+
+Two gotchas this mode had to work around:
+- The accept button and keypad were disabled on `remaining <= 0`, which is *always* true in refund mode now that the backend clamps `remainingAmount`. They now key off `isRefundMode ? refundDue <= 0 : remaining <= 0`.
+- Validation branches: refund requires `receivedAmount < 0` and caps at `refundDue`. The backend deliberately does **not** cap against `RefundAmount` (`CreateCashPayment.cs:122-126` — QR overpayments need manual reconciliation), so this cap is a UI safety net only.
+
+Files: `CashPaymentScreen.tsx`, `PaymentSummarySidebar.tsx`, `PaymentEntryColumn.tsx`. `Phieu.refundAmount` was promoted to a top-level field (`TableBillPanel.tsx:84`, mapped in `mapTicketDetail.ts:272`) because it previously lived only inside `paymentSummary`, out of reach of the payment screen.
 
 **Cash payment flow** in the UI (`CashPaymentScreen.tsx:354-452`):
 1. Cashier enters "Thanh toan" amount and "Khach dua" amount via keypad
 2. System computes `changeAmount`
 3. Cashier taps "Chap nhan" (Accept)
-4. FE optionally acquires table lock
-5. POST `/api/tickets/{id}/payments/cash` with `{ amount, receivedAmount }`
-6. Shows success/error message; if `isFullyPaid`, cashier can proceed to Finish (CloseTicket)
+4. POST `/api/tickets/{id}/payments/cash` with `{ amount, receivedAmount }`
+5. Shows success/error message; if `isFullyPaid`, cashier can proceed to Finish (CloseTicket)
+
+The FE used to re-acquire the table lock before step 4. That was removed on 2026-08-08:
+`CreateCashPayment` runs `guard.EnsureHeldAsync`, which stamps `LastHeartbeatAt` itself,
+so the extra call only bought a round trip — ~140ms on production, where the tunnel
+dominates request time. A lapsed lock now surfaces as the write being rejected.
 
 **Discount flow** in the UI (`CashPaymentScreen.tsx:218-292`):
 1. Loads all active policies filtered by `!isAutoApply`
@@ -831,6 +895,7 @@ The QR gateway is **stateless** — no outbound HTTP call is needed to create a 
 | `Ticket.NotFound` | 404 | Phieu khong ton tai |
 | `Ticket.NotOpen` | 409 | Phieu khong o trang thai mo (OPEN). |
 | `Ticket.NotFullyPaid` | 409 | Hoa don chua thanh toan du -- khong the dong. |
+| `Ticket.RefundOutstanding` | 409 | Khách đã trả thừa so với tổng tiền hoá đơn — hãy hoàn lại phần chênh lệch cho khách trước khi đóng. |
 | `Ticket.HasPendingPayment` | 409 | Phieu con thanh toan dang cho. Hay xu ly thanh toan truoc khi huy phieu. |
 | `Ticket.HasSuccessfulPayment` | 409 | Phieu da co thanh toan thanh cong nen khong the huy. |
 | `Ticket.HasProcessingOrder` | 409 | Hoa don con item dot goi mon dang che bien (PROCESSING). Hay hoan tat (DONE) hoac huy cac mon/dot do truoc khi dong. |
