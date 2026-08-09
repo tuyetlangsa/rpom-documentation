@@ -525,7 +525,7 @@ counter FK on `Document` would leak a cash-specific concept into the generic hea
 
 ### 8.2 Seeded DocumentTypes (6) — Seed-Only by Design
 
-Seeded idempotently in `LookupSeeder.cs:292-323` (skips codes that already exist):
+Seeded idempotently in `DemoRestaurantSeeder.cs:271-300` (SeedCancellationReasonsAsync) (skips codes that already exist):
 
 | Code | Name | Direction |
 |---|---|---|
@@ -539,7 +539,7 @@ Seeded idempotently in `LookupSeeder.cs:292-323` (skips codes that already exist
 There is **no Owner CRUD screen/endpoint for `DocumentType`**, and none is planned — the catalog is
 read-only via the `GetDocumentTypes` lookup (§8.3). This is a deliberate scope decision, not a deferral:
 the six seeded reasons cover the restaurant's cash movements, and an admin CRUD would add five use cases
-carrying no new business logic. Adding or renaming a reason means editing `LookupSeeder` and re-seeding.
+carrying no new business logic. Adding or renaming a reason means editing `DemoRestaurantSeeder.SeedCancellationReasonsAsync` and re-seeding.
 
 ### 8.3 Create / Void / List / Get
 

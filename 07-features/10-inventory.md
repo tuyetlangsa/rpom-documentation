@@ -145,11 +145,29 @@ ItemUomConversion
 ```
 
 - Conversion is **per-item**, not global: "chai" means 750ml for fish sauce vs 330ml for beer.
-- The base UoM itself (Item.BaseUomId) is NOT in this table — factor 1 is implicit.
+- The base UoM itself (Item.BaseUomId) is NOT in this table — factor 1 is implicit. Creating such a row is refused (`ItemUomConversion.SameAsBaseUom`, `CreateUomConversion.cs`): `UomConverter.FactorAsync` short-circuits on `uomId == baseUomId` before reading the table, so the row could never take effect while still appearing in the conversion list as if it did.
+- **`Item.BaseUomId` is immutable after creation** — see §10.2.6.1.
 - `FactorToBase` precision `(18,8)` to accommodate both tiny (gram→kg = 0.001) and large (thung→chai = 24) factors.
 
 **Unique index:** `(ItemId, UomId)` — one conversion per item per UoM.  
 **File:** `src/Rpom.Infrastructure/Database/Configurations/Inventory/ItemUomConversionConfiguration.cs`
+
+#### 10.2.6.1. Item.BaseUomId is immutable (BLOCKING)
+
+`UpdateItem.Handler` rejects any request whose `BaseUomId` differs from the stored value, with `Item.BaseUomImmutable`. To use a different base unit, create a new Item.
+
+**Why.** The base UoM is the denominator of every derived number, and none of them record which unit they were written under:
+
+| Data | Stored in | Effect of changing the base |
+|---|---|---|
+| `ItemUomConversion.FactorToBase` | factor relative to base | Every factor becomes wrong (kg→g makes `bao → 25` mean 25 g instead of 25 000 g) |
+| `ItemStock.CurrentQty` | `Item.BaseUomId` | 10 kg silently becomes "10 g" — no rescale |
+| `StockMovement.QtyInBase` / `BalanceAfter` | `Item.BaseUomId`, append-only | Old rows were kg, new rows g, both feeding one running balance. **Unrecoverable** — the ledger is immutable history with no unit column |
+| `BomLine.UomId` | validated at create only (`CreateBomLine.cs:95`) | A line whose UoM was the old base is now neither base nor a registered conversion |
+
+The BOM case is the sharpest: `StockMovementService.cs:81-82` falls back to `?? bl.Quantity` — *"treat as base if no conversion"* — so a recipe reading "200 g beef" would deduct **200 kg** after a kg→g change. No exception, no log. That fallback's comment ("BOM validator prevents this") holds only at BOM-create time; mutating `BaseUomId` afterwards invalidates it.
+
+**FE:** `WinItem.tsx` disables the ĐVT select when editing (`isEdit`), with a tooltip explaining why. The BE check is the enforcement; the disabled control is just the explanation.
 
 ---
 
@@ -540,7 +558,7 @@ FE: `StockAlertTab` (`components/reports/StockAlertTab.tsx`) — tab inside WinR
 |---|---|---|
 | `StockMovementErrors` | `src/Rpom.Domain/Inventory/StockMovementErrors.cs` | `ItemNotFound`, `ItemNotStockable`, `QuantityNotPositive`, `InvalidUom` |
 | `BomLineErrors` | `src/Rpom.Domain/Inventory/BomLineErrors.cs` | `NotFound`, `DuplicateMaterial`, `SellableItemNotFound`, `MaterialItemNotFound`, `SameItem`, `MaterialMustBeStockable`, `MaterialAlreadyHasRecipe`, `InvalidMaterialUom` |
-| `ItemUomConversionErrors` | `src/Rpom.Domain/Inventory/ItemUomConversionErrors.cs` | `NotFound`, `DuplicateUom` |
+| `ItemUomConversionErrors` | `src/Rpom.Domain/Inventory/ItemUomConversionErrors.cs` | `NotFound`, `DuplicateUom`, `SameAsBaseUom` |
 
 ---
 

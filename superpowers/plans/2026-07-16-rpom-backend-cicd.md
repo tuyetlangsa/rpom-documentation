@@ -138,12 +138,12 @@ Expected: `0 Error(s)`.
 - [ ] **Step 5: Verify the origins are actually loaded**
 
 Run:
-The dev port is **5130** (`src/Rpom.Api/Properties/launchSettings.json`), not 5000.
+The dev port is **5080** (`src/Rpom.Api/Properties/launchSettings.json`), not 5000. (Was 5130 until 2026-07-31; aligned with the Docker host port.)
 
 ```bash
 dotnet run --project src/Rpom.Api &
 sleep 8
-curl -s -i -X OPTIONS http://localhost:5130/api/auth/login \
+curl -s -i -X OPTIONS http://localhost:5080/api/auth/login \
   -H "Origin: http://localhost:5173" \
   -H "Access-Control-Request-Method: POST" | head -12
 kill %1

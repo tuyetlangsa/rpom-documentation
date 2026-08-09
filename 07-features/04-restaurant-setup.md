@@ -423,6 +423,29 @@ The Restaurant Setup is managed through four Syncfusion EJ2 Grid-based windows:
 |---|---|---|
 | GET | `/api/cashier/floor-plan?counterId=` | `GetFloorPlan` |
 
+### 11.6 Lookup endpoints (all of them)
+
+Thin read-only endpoints under `src/Rpom.Application/Lookups/` that only feed dropdowns and pickers. They are listed together here because they cut across features — the individual ones are also mentioned in the doc for the feature that consumes them.
+
+| Route | Auth | Returns |
+|---|---|---|
+| `/api/lookups/counters` | **anonymous** | Counters — needed before login (counter picker) |
+| `/api/lookups/kitchen-stations` | **anonymous** | Kitchen stations — needed at station selection on the KDS login |
+| `/api/lookups/areas` | authenticated | `id, name, counterId, displayOrder` |
+| `/api/lookups/categories` | authenticated | `id, name, parentId, displayOrder` — `parentId` lets the client build the tree |
+| `/api/lookups/shifts` | authenticated | Shifts |
+| `/api/lookups/managers` | authenticated | Active manager-level accounts, for the "responsible manager" picker |
+| `/api/lookups/schedule-templates` | authenticated | **All** schedule templates, active *and* inactive — management screens need the inactive ones too |
+| `/api/lookups/denominations` | authenticated | Cash denominations (cash-count grid) |
+| `/api/lookups/document-types` | authenticated | Cash voucher document types (reasons) |
+| `/api/lookups/cancellation-reasons` | authenticated | Active cancellation reasons for the cancel/refund picker |
+| `/api/lookups/bom-materials` | authenticated | Items usable as BOM material (`IsStockable=true AND HasRecipe=false`) |
+| `/api/lookups/stockable-items` | authenticated | Active stockable items with current stock |
+
+Only the first two are anonymous, and both for the same reason: they are consumed on screens that render **before** a token exists. Everything else requires authentication but no specific permission — a lookup list is not sensitive, and gating them would force every screen to carry extra permissions just to populate a dropdown.
+
+Note `/api/lookups/cancellation-reasons` (`ListCancellationReasons`) is distinct from the ERP CRUD on the same entity, which sits under `/api/cancellation-reasons` and requires `MasterDataView`/`MasterDataManage`.
+
 ---
 
 ## 12. Concurrency & Versioning

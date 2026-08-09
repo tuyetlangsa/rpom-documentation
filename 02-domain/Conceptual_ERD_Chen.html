@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>RPOM — Conceptual ERD (Chen Notation)</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',Tahoma,sans-serif;background:#fff;padding:8px}
+h1{text-align:center;font-size:16px;color:#1565c0;padding:6px 0 2px}
+h2{text-align:center;font-size:10px;color:#888;font-weight:normal;margin-bottom:4px}
+.legend{display:flex;gap:10px;justify-content:center;margin:3px 0 5px;font-size:9px;flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:3px}
+svg{display:block;margin:0 auto}
+.note{text-align:center;font-size:9px;color:#888;margin:3px 0}
+table.info{width:1060px;margin:4px auto;border-collapse:collapse;font-size:9px}
+table.info th{padding:2px 4px;border:1px solid #ccc;background:#e3f2fd;text-align:left}
+table.info td{padding:2px 4px;border:1px solid #eee;vertical-align:top}
+</style>
+</head>
+<body>
+
+<h1>HÌNH 3.X — SƠ ĐỒ QUAN HỆ THỰC THỂ (CONCEPTUAL ERD — CHEN NOTATION)</h1>
+<h2>Hệ thống RPOM | 30 Entities + 4 Associative + 32 Relationships</h2>
+
+<div class="legend">
+  <div class="legend-item"><svg width="20" height="12"><rect x="1" y="1" width="18" height="10" fill="#e3f2fd" stroke="#1565c0" stroke-width="1" rx="2"/></svg> Entity</div>
+  <div class="legend-item"><svg width="20" height="14"><polygon points="10,1 19,7 10,13 1,7" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/></svg> Relationship</div>
+  <div class="legend-item"><svg width="20" height="12"><rect x="1" y="1" width="18" height="10" fill="#fce4ec" stroke="#c62828" stroke-width="0.7" rx="2"/><polygon points="10,2 15,6 10,10 5,6" fill="#e57373" stroke="#c62828" stroke-width="0.5"/></svg> Associative</div>
+  <div class="legend-item"><b>1</b> <b>N</b> <b>M</b> Cardinality</div>
+</div>
+
+<svg viewBox="0 0 1200 810" width="1200" height="810" xmlns="http://www.w3.org/2000/svg">
+
+  <!-- ============================================================ -->
+  <!--  AREA B — SETUP (top-right)                                 -->
+  <!--  Counter(950,25) → Area(1090,25) → Table(1090,75)           -->
+  <!-- ============================================================ -->
+  <rect x="950" y="18" width="100" height="32" fill="#c8e6c9" stroke="#2e7d32" stroke-width="1.5" rx="3"/>
+  <text x="1000" y="32" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#2e7d32">Counter</text>
+  <text x="1000" y="44" text-anchor="middle" font-size="6.5" fill="#666">Name</text>
+
+  <!-- R3 diamond: Counter has Area -->
+  <polygon points="1068,34 1080,26 1092,34 1080,42" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="1080" y="37" text-anchor="middle" font-size="6" fill="#2e7d32">has</text>
+  <line x1="1050" y1="34" x2="1068" y2="34" stroke="#555" stroke-width="0.5"/>
+  <line x1="1092" y1="34" x2="1100" y2="34" stroke="#555" stroke-width="0.5"/>
+  <text x="1055" y="29" font-size="7.5" font-weight="bold">1</text>
+  <text x="1093" y="29" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="1100" y="18" width="80" height="32" fill="#c8e6c9" stroke="#2e7d32" stroke-width="1.5" rx="3"/>
+  <text x="1140" y="32" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#2e7d32">Area</text>
+  <text x="1140" y="44" text-anchor="middle" font-size="6.5" fill="#666">Name, SC%</text>
+
+  <!-- R4 diamond: Area has Table -->
+  <polygon points="1140,58 1148,52 1156,58 1148,64" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="1148" y="61" text-anchor="middle" font-size="6" fill="#2e7d32">has</text>
+  <line x1="1140" y1="50" x2="1140" y2="56" stroke="#555" stroke-width="0.5"/>
+  <line x1="1140" y1="60" x2="1140" y2="68" stroke="#555" stroke-width="0.5"/>
+  <text x="1125" y="52" font-size="7.5" font-weight="bold">1</text>
+  <text x="1125" y="66" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="1100" y="68" width="80" height="30" fill="#c8e6c9" stroke="#2e7d32" stroke-width="1.5" rx="3"/>
+  <text x="1140" y="82" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#2e7d32">Table</text>
+  <text x="1140" y="92" text-anchor="middle" font-size="6.5" fill="#666">Code, Seat</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA A — ACCESS (top-left)                                 -->
+  <!--  StaffAccount(70,25) → Role(70,85) ←→ Permission(180,85)   -->
+  <!-- ============================================================ -->
+  <rect x="30" y="18" width="140" height="36" fill="#e3f2fd" stroke="#1565c0" stroke-width="1.5" rx="3"/>
+  <text x="100" y="33" text-anchor="middle" font-size="11" font-weight="bold" fill="#1565c0">StaffAccount</text>
+  <text x="100" y="48" text-anchor="middle" font-size="7" fill="#666">Username, FullName</text>
+
+  <rect x="30" y="80" width="90" height="28" fill="#e3f2fd" stroke="#1565c0" stroke-width="1.2" rx="3"/>
+  <text x="75" y="93" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#1565c0">Role</text>
+  <text x="75" y="103" text-anchor="middle" font-size="6" fill="#888">Code, Name</text>
+
+  <rect x="145" y="80" width="100" height="28" fill="#e3f2fd" stroke="#1565c0" stroke-width="1.2" rx="3"/>
+  <text x="195" y="93" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#1565c0">Permission</text>
+  <text x="195" y="103" text-anchor="middle" font-size="6" fill="#888">Code, Name</text>
+
+  <!-- R1: Role assigned StaffAccount (vertical) -->
+  <polygon points="75,60 83,54 91,60 83,66" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="83" y="63" text-anchor="middle" font-size="5.5" fill="#2e7d32">assigned</text>
+  <line x1="75" y1="80" x2="75" y2="66" stroke="#555" stroke-width="0.5"/>
+  <line x1="83" y1="58" x2="100" y2="54" stroke="#555" stroke-width="0.5"/>
+  <text x="62" y="76" font-size="7.5" font-weight="bold">1</text>
+  <text x="103" y="58" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- R2: StaffAccount grants Permission (diagonal) -->
+  <polygon points="195,60 203,54 211,60 203,66" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="203" y="63" text-anchor="middle" font-size="5.5" fill="#2e7d32">grants</text>
+  <line x1="155" y1="54" x2="193" y2="58" stroke="#555" stroke-width="0.5"/>
+  <line x1="203" y1="66" x2="195" y2="80" stroke="#555" stroke-width="0.5"/>
+  <text x="160" y="50" font-size="7.5" font-weight="bold">M</text>
+  <text x="200" y="76" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- ============================================================ -->
+  <!--  ITEM HUB — center (380, 145)                               -->
+  <!--  All lines from Item go DOWN or RIGHT — no crossing         -->
+  <!-- ============================================================ -->
+  <rect x="350" y="130" width="170" height="50" fill="#fff3e0" stroke="#f9a825" stroke-width="2.2" rx="4"/>
+  <text x="435" y="149" text-anchor="middle" font-size="13" font-weight="bold" fill="#e65100">Item</text>
+  <text x="435" y="164" text-anchor="middle" font-size="7.5" fill="#666">Code, Name, IsStockable</text>
+  <text x="435" y="175" text-anchor="middle" font-size="7.5" fill="#666">HasRecipe, BaseUomId</text>
+
+  <!-- ============================================================ -->
+  <!--  CATEGORY (left of Item) — 70,150                           -->
+  <!-- ============================================================ -->
+  <rect x="40" y="145" width="100" height="28" fill="#fff9c4" stroke="#f9a825" stroke-width="1.3" rx="3"/>
+  <text x="90" y="158" text-anchor="middle" font-size="10" font-weight="bold" fill="#e65100">Category</text>
+  <text x="90" y="169" text-anchor="middle" font-size="6" fill="#888">Name, ParentId</text>
+
+  <!-- Category self-ref -->
+  <path d="M 90,145 C 90,132 115,132 115,145" fill="none" stroke="#555" stroke-width="0.5"/>
+  <text x="108" y="137" font-size="6" font-weight="bold">N:1</text>
+
+  <!-- R5: Category categorized Item (M:N horizontal) -->
+  <polygon points="220,159 232,151 244,159 232,167" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="232" y="162" text-anchor="middle" font-size="5.5" fill="#2e7d32">categorized</text>
+  <line x1="140" y1="159" x2="220" y2="159" stroke="#555" stroke-width="0.5"/>
+  <line x1="244" y1="159" x2="350" y2="159" stroke="#555" stroke-width="0.5"/>
+  <text x="155" y="155" font-size="7.5" font-weight="bold">M</text>
+  <text x="310" y="155" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- Associative: ItemCategory (on R5 line) -->
+  <rect x="270" y="146" width="48" height="15" fill="#fce4ec" stroke="#c62828" stroke-width="0.6" rx="2"/>
+  <polygon points="294,148 298,152 294,156 290,152" fill="#e57373" stroke="#c62828" stroke-width="0.4"/>
+  <text x="294" y="155" text-anchor="middle" font-size="3.5" fill="#fff">M:N</text>
+  <text x="294" y="168" text-anchor="middle" font-size="6" font-weight="bold" fill="#c62828">ItemCategory</text>
+  <text x="294" y="176" text-anchor="middle" font-size="5" fill="#888">IsMain</text>
+
+  <!-- ============================================================ -->
+  <!--  CHOICE CATEGORY (below Category) — 70,220                  -->
+  <!-- ============================================================ -->
+  <rect x="40" y="215" width="115" height="26" fill="#fff9c4" stroke="#f9a825" stroke-width="1.2" rx="3"/>
+  <text x="97" y="227" text-anchor="middle" font-size="9" font-weight="bold" fill="#e65100">ChoiceCategory</text>
+  <text x="97" y="237" text-anchor="middle" font-size="6" fill="#888">Min/MaxChoice</text>
+
+  <!-- R6: ChoiceCategory modifier Item (M:N) -->
+  <polygon points="220,228 232,220 244,228 232,236" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="232" y="231" text-anchor="middle" font-size="5.5" fill="#2e7d32">modifier</text>
+  <line x1="155" y1="228" x2="220" y2="228" stroke="#555" stroke-width="0.5"/>
+  <line x1="244" y1="228" x2="370" y2="180" stroke="#555" stroke-width="0.5"/>
+  <text x="165" y="224" font-size="7.5" font-weight="bold">M</text>
+  <text x="340" y="198" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- Associative: Modifier -->
+  <rect x="270" y="215" width="42" height="14" fill="#fce4ec" stroke="#c62828" stroke-width="0.6" rx="2"/>
+  <polygon points="291,217 294,220 291,223 288,220" fill="#e57373" stroke="#c62828" stroke-width="0.4"/>
+  <text x="291" y="222" text-anchor="middle" font-size="3.5" fill="#fff">M:N</text>
+  <text x="291" y="236" text-anchor="middle" font-size="6" font-weight="bold" fill="#c62828">Modifier</text>
+  <text x="291" y="244" text-anchor="middle" font-size="5" fill="#888">ExtraPrice</text>
+
+  <!-- ============================================================ -->
+  <!--  PRICING (below ChoiceCategory) — 70,280 → 70,330           -->
+  <!-- ============================================================ -->
+  <rect x="40" y="275" width="110" height="26" fill="#fff9c4" stroke="#f9a825" stroke-width="1.2" rx="3"/>
+  <text x="95" y="287" text-anchor="middle" font-size="9" font-weight="bold" fill="#e65100">PriceTable</text>
+  <text x="95" y="297" text-anchor="middle" font-size="6" fill="#888">Begin/EndDate</text>
+
+  <!-- R7: PriceTable owns PriceVariant (vertical) -->
+  <polygon points="95,307 103,301 111,307 103,313" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="103" y="310" text-anchor="middle" font-size="5.5" fill="#2e7d32">owns</text>
+  <line x1="95" y1="301" x2="95" y2="305" stroke="#555" stroke-width="0.5"/>
+  <line x1="95" y1="309" x2="95" y2="320" stroke="#555" stroke-width="0.5"/>
+  <text x="80" y="303" font-size="7.5" font-weight="bold">1</text>
+  <text x="80" y="319" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="40" y="320" width="110" height="26" fill="#fff9c4" stroke="#f9a825" stroke-width="1.2" rx="3"/>
+  <text x="95" y="332" text-anchor="middle" font-size="9" font-weight="bold" fill="#e65100">PriceVariant</text>
+  <text x="95" y="342" text-anchor="middle" font-size="6" fill="#888">"Cột giá"</text>
+
+  <!-- R8: PriceVariant priced Item (M:N) -->
+  <polygon points="220,333 232,325 244,333 232,341" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="232" y="336" text-anchor="middle" font-size="5.5" fill="#2e7d32">priced</text>
+  <line x1="150" y1="333" x2="220" y2="333" stroke="#555" stroke-width="0.5"/>
+  <line x1="244" y1="333" x2="380" y2="180" stroke="#555" stroke-width="0.5"/>
+  <text x="160" y="329" font-size="7.5" font-weight="bold">M</text>
+  <text x="355" y="258" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- Associative: PriceEntry -->
+  <rect x="270" y="320" width="46" height="14" fill="#fce4ec" stroke="#c62828" stroke-width="0.6" rx="2"/>
+  <polygon points="293,322 296,325 293,328 290,325" fill="#e57373" stroke="#c62828" stroke-width="0.4"/>
+  <text x="293" y="327" text-anchor="middle" font-size="3.5" fill="#fff">M:N</text>
+  <text x="293" y="341" text-anchor="middle" font-size="6" font-weight="bold" fill="#c62828">PriceEntry</text>
+  <text x="293" y="349" text-anchor="middle" font-size="5" fill="#888">Price</text>
+
+  <!-- ============================================================ -->
+  <!--  SET MENU (right of Item) — 580,145                         -->
+  <!-- ============================================================ -->
+  <rect x="580" y="140" width="105" height="26" fill="#fff9c4" stroke="#f9a825" stroke-width="1.2" rx="3"/>
+  <text x="632" y="152" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#e65100">SetMenu</text>
+  <text x="632" y="162" text-anchor="middle" font-size="6" fill="#888">Description</text>
+
+  <!-- R9: Item is SetMenu (1:0..1 horizontal) -->
+  <polygon points="545,155 557,147 569,155 557,163" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="557" y="158" text-anchor="middle" font-size="5.5" fill="#2e7d32">is</text>
+  <line x1="520" y1="155" x2="545" y2="155" stroke="#555" stroke-width="0.5"/>
+  <line x1="569" y1="155" x2="580" y2="155" stroke="#555" stroke-width="0.5"/>
+  <text x="525" y="151" font-size="7.5" font-weight="bold">1</text>
+  <text x="571" y="151" font-size="7.5" font-weight="bold">0..1</text>
+
+  <!-- SetMenuDetail -->
+  <rect x="580" y="185" width="110" height="22" fill="#fff9c4" stroke="#f9a825" stroke-width="1" rx="3"/>
+  <text x="635" y="196" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#e65100">SetMenuDetail</text>
+  <text x="635" y="204" text-anchor="middle" font-size="5.5" fill="#888">Component/Choice</text>
+
+  <!-- R10: SetMenu contains SetMenuDetail (vertical) -->
+  <polygon points="632,172 640,166 648,172 640,178" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="632" y1="166" x2="632" y2="170" stroke="#555" stroke-width="0.5"/>
+  <line x1="632" y1="174" x2="635" y2="185" stroke="#555" stroke-width="0.5"/>
+  <text x="618" y="168" font-size="7.5" font-weight="bold">1</text>
+  <text x="618" y="184" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- R10b: SetMenuDetail component Item (N:1, line goes left-up) -->
+  <polygon points="530,200 542,192 554,200 542,208" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="542" y="203" text-anchor="middle" font-size="5.5" fill="#2e7d32">component</text>
+  <line x1="580" y1="198" x2="554" y2="198" stroke="#555" stroke-width="0.5"/>
+  <line x1="528" y1="198" x2="480" y2="180" stroke="#555" stroke-width="0.5"/>
+  <text x="558" y="194" font-size="7.5" font-weight="bold">N</text>
+  <text x="495" y="186" font-size="7.5" font-weight="bold">1</text>
+
+  <!-- R10c: SetMenuDetail choice ChoiceCategory (N:0..1, line goes left-down) -->
+  <polygon points="380,210 392,202 404,210 392,218" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="392" y="213" text-anchor="middle" font-size="5.5" fill="#2e7d32">choice</text>
+  <line x1="580" y1="208" x2="404" y2="210" stroke="#555" stroke-width="0.5"/>
+  <line x1="378" y1="210" x2="155" y2="230" stroke="#555" stroke-width="0.5"/>
+  <text x="510" y="206" font-size="7.5" font-weight="bold">N</text>
+  <text x="240" y="228" font-size="7.5" font-weight="bold">0..1</text>
+
+  <!-- UoM -->
+  <rect x="580" y="230" width="70" height="20" fill="#fff9c4" stroke="#f9a825" stroke-width="1" rx="3"/>
+  <text x="615" y="240" text-anchor="middle" font-size="9" font-weight="bold" fill="#e65100">UoM</text>
+  <text x="615" y="248" text-anchor="middle" font-size="5" fill="#888">Code, Name</text>
+
+  <!-- R11: Item uses UoM (N:1 diagonal) -->
+  <polygon points="560,210 572,202 584,210 572,218" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="572" y="213" text-anchor="middle" font-size="5.5" fill="#2e7d32">uses</text>
+  <line x1="520" y1="180" x2="558" y2="208" stroke="#555" stroke-width="0.5"/>
+  <line x1="584" y1="212" x2="590" y2="230" stroke="#555" stroke-width="0.5"/>
+  <text x="530" y="198" font-size="7.5" font-weight="bold">N</text>
+  <text x="592" y="224" font-size="7.5" font-weight="bold">1</text>
+
+  <!-- R11b: Ternary relationship — converts -->
+  <!-- Diamond: Item and UoM(base) both connect IN with cardinality 1 -->
+  <polygon points="530,270 544,260 558,270 544,280" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="544" y="274" text-anchor="middle" font-size="6" fill="#2e7d32">converts</text>
+
+  <!-- Item 1 → diamond (line from Item bottom to diamond left) -->
+  <line x1="460" y1="180" x2="530" y2="268" stroke="#555" stroke-width="0.5"/>
+  <text x="485" y="225" font-size="7.5" font-weight="bold">1</text>
+
+  <!-- UoM(base) 1 → diamond (line from UoM bottom to diamond top) -->
+  <line x1="600" y1="250" x2="548" y2="262" stroke="#555" stroke-width="0.5"/>
+  <text x="582" y="256" font-size="7.5" font-weight="bold">1</text>
+
+  <!-- Diamond N → ItemUoMConversion entity (line from diamond bottom to entity top) -->
+  <line x1="544" y1="280" x2="544" y2="290" stroke="#555" stroke-width="0.5"/>
+  <text x="552" y="287" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- ItemUoMConversion entity (ternary associative — rectangle + inner diamond) -->
+  <rect x="500" y="290" width="88" height="18" fill="#fce4ec" stroke="#c62828" stroke-width="0.7" rx="2"/>
+  <polygon points="544,292 548,296 544,300 540,296" fill="#e57373" stroke="#c62828" stroke-width="0.4"/>
+  <text x="544" y="299" text-anchor="middle" font-size="3.5" fill="#fff">ternary</text>
+  <text x="544" y="316" text-anchor="middle" font-size="6.5" font-weight="bold" fill="#c62828">ItemUoMConversion</text>
+  <text x="544" y="325" text-anchor="middle" font-size="5.5" fill="#888">Factor (hệ số quy đổi)</text>
+
+  <!-- ItemUoMConversion N → UoM(alt) (line from entity right to UoM) -->
+  <line x1="588" y1="299" x2="640" y2="250" stroke="#555" stroke-width="0.5"/>
+  <text x="620" y="275" font-size="7.5" font-weight="bold">N</text>
+  <text x="642" y="260" font-size="6" fill="#888">(alt unit)</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA D — OPERATIONS (right column) — 850,130               -->
+  <!-- ============================================================ -->
+  <rect x="850" y="120" width="125" height="26" fill="#ffe0b2" stroke="#e65100" stroke-width="1.5" rx="3"/>
+  <text x="912" y="132" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#e65100">KitchenStation</text>
+  <text x="912" y="142" text-anchor="middle" font-size="6" fill="#666">Nóng/Lạnh/Bar</text>
+
+  <!-- R12: Item routes KitchenStation (horizontal right, dashed) -->
+  <polygon points="770,148 782,140 794,148 782,156" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="782" y="151" text-anchor="middle" font-size="5.5" fill="#2e7d32">routes</text>
+  <line x1="520" y1="150" x2="770" y2="148" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="794" y1="148" x2="850" y2="135" stroke="#555" stroke-width="0.5"/>
+  <text x="650" y="142" font-size="7.5" font-weight="bold">N:0..1</text>
+
+  <rect x="850" y="162" width="100" height="22" fill="#ffe0b2" stroke="#e65100" stroke-width="1.2" rx="3"/>
+  <text x="900" y="173" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#e65100">Printer</text>
+  <text x="900" y="181" text-anchor="middle" font-size="5.5" fill="#888">KITCHEN/CASHIER</text>
+
+  <!-- R13: KitchenStation assigned Printer (vertical) -->
+  <polygon points="912,152 920,146 928,152 920,158" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="912" y1="146" x2="912" y2="150" stroke="#555" stroke-width="0.5"/>
+  <line x1="912" y1="154" x2="912" y2="162" stroke="#555" stroke-width="0.5"/>
+  <text x="898" y="149" font-size="7.5" font-weight="bold">1</text>
+  <text x="898" y="161" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="850" y="200" width="115" height="22" fill="#ffe0b2" stroke="#e65100" stroke-width="1.2" rx="3"/>
+  <text x="907" y="211" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#e65100">DiscountPolicy</text>
+
+  <rect x="850" y="238" width="110" height="22" fill="#ffe0b2" stroke="#e65100" stroke-width="1.2" rx="3"/>
+  <text x="905" y="249" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#e65100">PrintTemplate</text>
+
+  <rect x="850" y="276" width="105" height="20" fill="#ffe0b2" stroke="#e65100" stroke-width="1" rx="3"/>
+  <text x="902" y="286" text-anchor="middle" font-size="8" font-weight="bold" fill="#e65100">PrintConfig→Job</text>
+
+  <!-- R14: PrintTemplate used PrintConfig (vertical) -->
+  <polygon points="905,265 913,259 921,265 913,271" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="905" y1="260" x2="905" y2="263" stroke="#555" stroke-width="0.5"/>
+  <line x1="905" y1="267" x2="905" y2="276" stroke="#555" stroke-width="0.5"/>
+  <text x="890" y="260" font-size="7.5" font-weight="bold">N</text>
+  <text x="890" y="275" font-size="7.5" font-weight="bold">1</text>
+
+  <rect x="850" y="310" width="115" height="20" fill="#ffe0b2" stroke="#e65100" stroke-width="1" rx="3"/>
+  <text x="907" y="320" text-anchor="middle" font-size="8" font-weight="bold" fill="#e65100">StaffNotification</text>
+
+  <rect x="850" y="344" width="115" height="20" fill="#ffe0b2" stroke="#e65100" stroke-width="1" rx="3"/>
+  <text x="907" y="354" text-anchor="middle" font-size="8" font-weight="bold" fill="#e65100">IngredientLock</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA E — SALES (center) — Ticket(600,370)                  -->
+  <!-- ============================================================ -->
+
+  <!-- Ticket -->
+  <rect x="530" y="380" width="165" height="48" fill="#ffcdd2" stroke="#c62828" stroke-width="2.2" rx="4"/>
+  <text x="612" y="398" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#c62828">Ticket</text>
+  <text x="612" y="413" text-anchor="middle" font-size="7.5" fill="#666">Status, TotalAmount, Version</text>
+  <text x="612" y="424" text-anchor="middle" font-size="6.5" fill="#999">Hoá đơn trung tâm</text>
+
+  <!-- Table → Ticket (line from top-right down) -->
+  <line x1="1140" y1="98" x2="660" y2="380" stroke="#555" stroke-width="0.5"/>
+  <text x="910" y="230" font-size="7" fill="#666">Table on (N:1)</text>
+
+  <!-- R15: Ticket contains Order (vertical) -->
+  <polygon points="612,435 620,429 628,435 620,441" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="620" y="438" text-anchor="middle" font-size="5.5" fill="#2e7d32">contains</text>
+  <line x1="612" y1="428" x2="612" y2="433" stroke="#555" stroke-width="0.5"/>
+  <line x1="612" y1="437" x2="612" y2="455" stroke="#555" stroke-width="0.5"/>
+  <text x="598" y="432" font-size="7.5" font-weight="bold">1</text>
+  <text x="598" y="454" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- Order -->
+  <rect x="540" y="455" width="145" height="36" fill="#ffcdd2" stroke="#c62828" stroke-width="1.8" rx="3"/>
+  <text x="612" y="470" text-anchor="middle" font-size="11" font-weight="bold" fill="#c62828">Order</text>
+  <text x="612" y="483" text-anchor="middle" font-size="7" fill="#666">DRAFT/SENT/DONE</text>
+  <text x="612" y="494" text-anchor="middle" font-size="6" fill="#999">Đợt gửi bếp</text>
+
+  <!-- R16: Order draft CartItem (line goes down-left) -->
+  <polygon points="540,510 552,502 564,510 552,518" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="552" y="513" text-anchor="middle" font-size="5.5" fill="#2e7d32">draft</text>
+  <line x1="555" y1="491" x2="545" y2="508" stroke="#555" stroke-width="0.5"/>
+  <line x1="540" y1="510" x2="480" y2="530" stroke="#555" stroke-width="0.5"/>
+  <text x="548" y="502" font-size="7.5" font-weight="bold">1</text>
+  <text x="490" y="528" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- CartItem -->
+  <rect x="410" y="530" width="120" height="30" fill="#ffcdd2" stroke="#c62828" stroke-width="1.3" rx="3"/>
+  <text x="470" y="543" text-anchor="middle" font-size="10" font-weight="bold" fill="#c62828">CartItem</text>
+  <text x="470" y="555" text-anchor="middle" font-size="6.5" fill="#666">Qty, Price (DRAFT)</text>
+
+  <!-- R17: Order sent OrderItem (line goes down-right) -->
+  <polygon points="690,510 702,502 714,510 702,518" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="702" y="513" text-anchor="middle" font-size="5.5" fill="#2e7d32">sent</text>
+  <line x1="660" y1="491" x2="695" y2="508" stroke="#555" stroke-width="0.5"/>
+  <line x1="702" y1="510" x2="730" y2="530" stroke="#555" stroke-width="0.5"/>
+  <text x="670" y="502" font-size="7.5" font-weight="bold">1</text>
+  <text x="732" y="528" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- OrderItem -->
+  <rect x="670" y="530" width="125" height="34" fill="#ffcdd2" stroke="#c62828" stroke-width="1.3" rx="3"/>
+  <text x="732" y="543" text-anchor="middle" font-size="10" font-weight="bold" fill="#c62828">OrderItem</text>
+  <text x="732" y="555" text-anchor="middle" font-size="6.5" fill="#666">Qty, Status, ItemName</text>
+  <text x="732" y="565" text-anchor="middle" font-size="5.5" fill="#999">SENT, kitchen-tracked</text>
+
+  <!-- Item refs (lines go down from Item) -->
+  <line x1="390" y1="180" x2="440" y2="530" stroke="#555" stroke-width="0.5"/>
+  <text x="405" y="360" font-size="7" fill="#666">ref N:1</text>
+  <line x1="470" y1="180" x2="700" y2="530" stroke="#555" stroke-width="0.5"/>
+  <text x="585" y="360" font-size="7" fill="#666">ref N:1</text>
+
+  <!-- TicketPaymentDetail (right of Ticket) -->
+  <rect x="750" y="380" width="125" height="36" fill="#ffcdd2" stroke="#c62828" stroke-width="1.3" rx="3"/>
+  <text x="812" y="394" text-anchor="middle" font-size="9" font-weight="bold" fill="#c62828">TicketPaymentDetail</text>
+  <text x="812" y="406" text-anchor="middle" font-size="6.5" fill="#666">Amount, Status (CASH/QR)</text>
+
+  <!-- R18: Ticket pays TicketPaymentDetail (horizontal) -->
+  <polygon points="720,398 732,390 744,398 732,406" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="732" y="401" text-anchor="middle" font-size="5.5" fill="#2e7d32">pays</text>
+  <line x1="695" y1="398" x2="720" y2="398" stroke="#555" stroke-width="0.5"/>
+  <line x1="744" y1="398" x2="750" y2="398" stroke="#555" stroke-width="0.5"/>
+  <text x="700" y="394" font-size="7.5" font-weight="bold">1</text>
+  <text x="746" y="394" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- TicketItemSum -->
+  <rect x="750" y="430" width="115" height="24" fill="#ffcdd2" stroke="#c62828" stroke-width="1" rx="3"/>
+  <text x="807" y="442" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#c62828">TicketItemSum</text>
+  <text x="807" y="452" text-anchor="middle" font-size="5.5" fill="#666">Bill tổng hợp</text>
+
+  <!-- R19: Ticket aggregated TicketItemSum (vertical) -->
+  <polygon points="730,420 738,414 746,420 738,426" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="695" y1="412" x2="728" y2="418" stroke="#555" stroke-width="0.5"/>
+  <line x1="746" y1="420" x2="750" y2="432" stroke="#555" stroke-width="0.5"/>
+  <text x="705" y="412" font-size="7.5" font-weight="bold">1</text>
+  <text x="750" y="430" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- TicketInvoice -->
+  <rect x="750" y="468" width="115" height="22" fill="#ffcdd2" stroke="#c62828" stroke-width="1" rx="3"/>
+  <text x="807" y="479" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#c62828">TicketInvoice</text>
+  <text x="807" y="489" text-anchor="middle" font-size="5.5" fill="#666">InvoiceNo</text>
+
+  <!-- R20: Ticket invoiced TicketInvoice (vertical) -->
+  <polygon points="740,458 748,452 756,458 748,464" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="695" y1="420" x2="738" y2="456" stroke="#555" stroke-width="0.5"/>
+  <line x1="750" y1="460" x2="760" y2="468" stroke="#555" stroke-width="0.5"/>
+  <text x="710" y="440" font-size="7.5" font-weight="bold">1</text>
+  <text x="762" y="466" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- TicketInvoiceLine -->
+  <rect x="750" y="504" width="115" height="20" fill="#ffcdd2" stroke="#c62828" stroke-width="0.8" rx="3"/>
+  <text x="807" y="515" text-anchor="middle" font-size="8" font-weight="bold" fill="#c62828">TicketInvoiceLine</text>
+
+  <!-- R21: TicketInvoice detail TicketInvoiceLine (vertical) -->
+  <polygon points="807,494 815,488 823,494 815,500" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="807" y1="490" x2="807" y2="492" stroke="#555" stroke-width="0.5"/>
+  <line x1="807" y1="496" x2="807" y2="504" stroke="#555" stroke-width="0.5"/>
+  <text x="793" y="492" font-size="7.5" font-weight="bold">1</text>
+  <text x="793" y="503" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- CashDrawerSession -->
+  <rect x="530" y="610" width="145" height="32" fill="#ffcdd2" stroke="#c62828" stroke-width="1.3" rx="3"/>
+  <text x="602" y="624" text-anchor="middle" font-size="10" font-weight="bold" fill="#c62828">CashDrawerSession</text>
+  <text x="602" y="636" text-anchor="middle" font-size="6.5" fill="#666">OPEN/CLOSED, Amount</text>
+  <line x1="605" y1="565" x2="605" y2="610" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="610" y="588" font-size="6.5" fill="#666">via drawer</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA F — RESERVATION (bottom-left) — 70,420                -->
+  <!-- ============================================================ -->
+  <rect x="40" y="420" width="135" height="34" fill="#e1bee7" stroke="#7b1fa2" stroke-width="1.5" rx="3"/>
+  <text x="107" y="434" text-anchor="middle" font-size="10" font-weight="bold" fill="#7b1fa2">Reservation</text>
+  <text x="107" y="447" text-anchor="middle" font-size="6.5" fill="#666">Guest, Status, Time</text>
+
+  <!-- R22: Reservation books Table (line goes right, then up) -->
+  <polygon points="400,430 412,422 424,430 412,438" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="412" y="433" text-anchor="middle" font-size="5.5" fill="#2e7d32">books</text>
+  <line x1="175" y1="430" x2="400" y2="430" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="424" y1="430" x2="1100" y2="98" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="250" y="426" font-size="7.5" font-weight="bold">M</text>
+  <text x="750" y="260" font-size="7.5" font-weight="bold">N</text>
+
+  <!-- R23: Reservation links Ticket (line goes right) -->
+  <polygon points="400,460 412,452 424,460 412,468" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="412" y="463" text-anchor="middle" font-size="5.5" fill="#2e7d32">links</text>
+  <line x1="175" y1="450" x2="400" y2="460" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="424" y1="460" x2="530" y2="400" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="250" y="452" font-size="7.5" font-weight="bold">0..1</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA H — INVENTORY (bottom-left-center) — 70,510           -->
+  <!-- ============================================================ -->
+  <rect x="40" y="510" width="105" height="24" fill="#d7ccc8" stroke="#5d4037" stroke-width="1.5" rx="3"/>
+  <text x="92" y="522" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#5d4037">ItemStock</text>
+  <text x="92" y="530" text-anchor="middle" font-size="6" fill="#666">CurrentQty</text>
+
+  <!-- R24: Item stockable ItemStock (line goes down-left) -->
+  <polygon points="200,430 212,422 224,430 212,438" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="212" y="433" text-anchor="middle" font-size="5.5" fill="#2e7d32">stockable</text>
+  <line x1="380" y1="180" x2="205" y2="428" stroke="#555" stroke-width="0.5"/>
+  <line x1="210" y1="432" x2="100" y2="510" stroke="#555" stroke-width="0.5"/>
+  <text x="270" y="310" font-size="7.5" font-weight="bold">1:0..1</text>
+
+  <rect x="40" y="550" width="115" height="24" fill="#d7ccc8" stroke="#5d4037" stroke-width="1.2" rx="3"/>
+  <text x="97" y="562" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#5d4037">StockMovement</text>
+  <text x="97" y="570" text-anchor="middle" font-size="5.5" fill="#888">Type, Qty (append)</text>
+
+  <!-- R25: ItemStock logged StockMovement (vertical) -->
+  <polygon points="92,538 100,532 108,538 100,544" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="92" y1="534" x2="92" y2="536" stroke="#555" stroke-width="0.5"/>
+  <line x1="92" y1="540" x2="92" y2="550" stroke="#555" stroke-width="0.5"/>
+  <text x="78" y="536" font-size="7.5" font-weight="bold">1</text>
+  <text x="78" y="549" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="190" y="528" width="110" height="24" fill="#d7ccc8" stroke="#5d4037" stroke-width="1.2" rx="3"/>
+  <text x="245" y="540" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#5d4037">BomLine</text>
+  <text x="245" y="548" text-anchor="middle" font-size="5.5" fill="#888">Recipe(self-ref)</text>
+
+  <!-- R26: Item recipe BomLine (line goes down-right) -->
+  <polygon points="320,430 332,422 344,430 332,438" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="332" y="433" text-anchor="middle" font-size="5.5" fill="#2e7d32">recipe</text>
+  <line x1="440" y1="180" x2="325" y2="428" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="330" y1="432" x2="245" y2="528" stroke="#555" stroke-width="0.5"/>
+  <text x="370" y="320" font-size="7.5" font-weight="bold">M:N</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA I — AI (bottom-right) — 850,420                       -->
+  <!-- ============================================================ -->
+  <rect x="850" y="420" width="125" height="28" fill="#b2ebf2" stroke="#00838f" stroke-width="1.5" rx="3"/>
+  <text x="912" y="432" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#00838f">AiConversation</text>
+  <text x="912" y="443" text-anchor="middle" font-size="6" fill="#666">Status, Messages</text>
+
+  <rect x="850" y="464" width="105" height="22" fill="#b2ebf2" stroke="#00838f" stroke-width="1.2" rx="3"/>
+  <text x="902" y="475" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#00838f">AiMessage</text>
+  <text x="902" y="483" text-anchor="middle" font-size="5.5" fill="#888">Role, Content</text>
+
+  <!-- R27: AiConversation contains AiMessage (vertical) -->
+  <polygon points="902,454 910,448 918,454 910,460" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="902" y1="448" x2="902" y2="452" stroke="#555" stroke-width="0.5"/>
+  <line x1="902" y1="456" x2="902" y2="464" stroke="#555" stroke-width="0.5"/>
+  <text x="888" y="451" font-size="7.5" font-weight="bold">1</text>
+  <text x="888" y="463" font-size="7.5" font-weight="bold">N</text>
+
+  <rect x="1000" y="420" width="105" height="24" fill="#b2ebf2" stroke="#00838f" stroke-width="1" rx="3"/>
+  <text x="1052" y="432" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#00838f">AiNotification</text>
+  <text x="1052" y="440" text-anchor="middle" font-size="5.5" fill="#888">LOW_STOCK/EOD</text>
+
+  <!-- R28: StaffAccount owns AiConversation (dashed) -->
+  <polygon points="550,440 562,432 574,440 562,448" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="562" y="443" text-anchor="middle" font-size="5.5" fill="#2e7d32">owns</text>
+  <line x1="170" y1="54" x2="550" y2="438" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="574" y1="440" x2="850" y2="430" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="350" y="240" font-size="7.5" font-weight="bold">1:N</text>
+
+  <!-- R29: StaffAccount receives AiNotification (dashed) -->
+  <polygon points="620,440 632,432 644,440 632,448" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="632" y="443" text-anchor="middle" font-size="5.5" fill="#2e7d32">receives</text>
+  <line x1="170" y1="54" x2="620" y2="438" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="644" y1="440" x2="1000" y2="430" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="400" y="235" font-size="7.5" font-weight="bold">1:N</text>
+
+  <!-- R30: StaffAccount opens CashDrawerSession (dashed) -->
+  <polygon points="440,570 452,562 464,570 452,578" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="452" y="573" text-anchor="middle" font-size="5.5" fill="#2e7d32">opens</text>
+  <line x1="150" y1="54" x2="440" y2="568" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <line x1="464" y1="570" x2="530" y2="620" stroke="#555" stroke-width="0.5" stroke-dasharray="3,2"/>
+  <text x="270" y="315" font-size="7.5" font-weight="bold">1:N</text>
+
+  <!-- ============================================================ -->
+  <!--  AREA G — STAFF SCHEDULING (bottom-center-right)            -->
+  <!-- ============================================================ -->
+  <rect x="600" y="650" width="130" height="28" fill="#d1c4e9" stroke="#512da8" stroke-width="1.5" rx="3"/>
+  <text x="665" y="664" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#512da8">ScheduleTemplate</text>
+  <text x="665" y="674" text-anchor="middle" font-size="6" fill="#666">Name, Description</text>
+
+  <rect x="600" y="695" width="135" height="24" fill="#d1c4e9" stroke="#512da8" stroke-width="1" rx="3"/>
+  <text x="667" y="707" text-anchor="middle" font-size="8" font-weight="bold" fill="#512da8">ScheduleTemplateLine</text>
+  <text x="667" y="716" text-anchor="middle" font-size="5.5" fill="#888">DayOfWeek, Shift, Role, Count</text>
+
+  <!-- R31: ScheduleTemplate has ScheduleTemplateLine (vertical) -->
+  <polygon points="665,684 673,678 681,684 673,690" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="665" y1="678" x2="665" y2="682" stroke="#555" stroke-width="0.5"/>
+  <line x1="665" y1="686" x2="665" y2="695" stroke="#555" stroke-width="0.5"/>
+  <text x="650" y="680" font-size="7" font-weight="bold">1</text>
+  <text x="650" y="694" font-size="7" font-weight="bold">N</text>
+
+  <rect x="800" y="650" width="120" height="28" fill="#d1c4e9" stroke="#512da8" stroke-width="1.5" rx="3"/>
+  <text x="860" y="664" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#512da8">Schedule</text>
+  <text x="860" y="674" text-anchor="middle" font-size="6" fill="#666">WeekStart, Status</text>
+
+  <!-- R32: ScheduleTemplate generates Schedule (horizontal) -->
+  <polygon points="755,664 767,656 779,664 767,672" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <text x="767" y="667" text-anchor="middle" font-size="5.5" fill="#2e7d32">generates</text>
+  <line x1="730" y1="664" x2="755" y2="664" stroke="#555" stroke-width="0.5"/>
+  <line x1="779" y1="664" x2="800" y2="664" stroke="#555" stroke-width="0.5"/>
+  <text x="740" y="660" font-size="7" font-weight="bold">1</text>
+  <text x="782" y="660" font-size="7" font-weight="bold">0..N</text>
+
+  <rect x="800" y="700" width="130" height="28" fill="#d1c4e9" stroke="#512da8" stroke-width="1.2" rx="3"/>
+  <text x="865" y="714" text-anchor="middle" font-size="9" font-weight="bold" fill="#512da8">ScheduleAssignment</text>
+  <text x="865" y="724" text-anchor="middle" font-size="5.5" fill="#666">WorkDate, Shift, Role, Staff</text>
+
+  <!-- R33: Schedule has ScheduleAssignment (vertical) -->
+  <polygon points="860,684 868,678 876,684 868,690" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="860" y1="678" x2="860" y2="682" stroke="#555" stroke-width="0.5"/>
+  <line x1="860" y1="686" x2="865" y2="700" stroke="#555" stroke-width="0.5"/>
+  <text x="845" y="680" font-size="7" font-weight="bold">1</text>
+  <text x="845" y="698" font-size="7" font-weight="bold">N</text>
+
+  <!-- ScheduleAssignment refs Shift (line up-left to Shift) -->
+  <line x1="830" y1="700" x2="830" y2="340" stroke="#555" stroke-width="0.4" stroke-dasharray="3,2"/>
+  <text x="835" y="520" font-size="6" fill="#888">ref Shift (N:1)</text>
+
+  <!-- ScheduleAssignment refs StaffAccount (line up-left) -->
+  <line x1="810" y1="700" x2="120" y2="54" stroke="#555" stroke-width="0.4" stroke-dasharray="3,2"/>
+  <text x="400" y="380" font-size="6" fill="#888">ref Staff (N:0..1)</text>
+
+  <rect x="800" y="750" width="130" height="28" fill="#d1c4e9" stroke="#512da8" stroke-width="1.2" rx="3"/>
+  <text x="865" y="764" text-anchor="middle" font-size="9" font-weight="bold" fill="#512da8">ShiftSwapRequest</text>
+  <text x="865" y="774" text-anchor="middle" font-size="5.5" fill="#666">Requester, Target, Status</text>
+
+  <!-- R34: ScheduleAssignment swap ShiftSwapRequest -->
+  <polygon points="865,734 873,728 881,734 873,740" fill="#e8f5e9" stroke="#2e7d32" stroke-width="0.8"/>
+  <line x1="865" y1="728" x2="865" y2="732" stroke="#555" stroke-width="0.5"/>
+  <line x1="865" y1="736" x2="865" y2="750" stroke="#555" stroke-width="0.5"/>
+  <text x="848" y="730" font-size="7" font-weight="bold">1</text>
+  <text x="848" y="748" font-size="7" font-weight="bold">N</text>
+
+  <!-- ShiftSwapRequest refs StaffAccount (requester + target) -->
+  <line x1="810" y1="760" x2="140" y2="54" stroke="#555" stroke-width="0.4" stroke-dasharray="3,2"/>
+  <text x="420" y="400" font-size="6" fill="#888">ref Staff (req+target)</text>
+
+  <!-- ============================================================ -->
+  <!--  AUDIT (bottom-right)                                       -->
+  <!-- ============================================================ -->
+  <rect x="1000" y="650" width="115" height="24" fill="#cfd8dc" stroke="#546e7a" stroke-width="1.2" rx="3"/>
+  <text x="1057" y="662" text-anchor="middle" font-size="9" font-weight="bold" fill="#546e7a">AuditLog</text>
+  <text x="1057" y="670" text-anchor="middle" font-size="5.5" fill="#666">Entity, Action (no FK)</text>
+
+  <rect x="1000" y="685" width="115" height="20" fill="#cfd8dc" stroke="#546e7a" stroke-width="1" rx="3"/>
+  <text x="1057" y="696" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#546e7a">DomainVersion</text>
+
+  <!-- ============================================================ -->
+  <!--  ZONE BORDERS (dotted)                                      -->
+  <!-- ============================================================ -->
+  <rect x="35" y="135" width="660" height="230" fill="none" stroke="#f9a825" stroke-width="0.3" stroke-dasharray="4,3" rx="5"/>
+  <text x="45" y="146" font-size="7.5" fill="#f9a825" font-weight="bold">Area C — Menu &amp; Catalog</text>
+
+  <rect x="840" y="115" width="140" height="255" fill="none" stroke="#e65100" stroke-width="0.3" stroke-dasharray="4,3" rx="5"/>
+  <text x="850" y="126" font-size="7.5" fill="#e65100" font-weight="bold">Area D — Operations</text>
+
+  <rect x="400" y="370" width="530" height="280" fill="none" stroke="#c62828" stroke-width="0.3" stroke-dasharray="4,3" rx="5"/>
+  <text x="410" y="382" font-size="7.5" fill="#c62828" font-weight="bold">Area E — Sales Transaction</text>
+
+</svg>
+
+<table class="info">
+<tr><th>Area</th><th>Entities</th><th>Assoc.</th><th>Gộp/ẩn</th><th>∑</th></tr>
+<tr><td><b>A</b></td><td>StaffAccount, Role, Permission</td><td>—</td><td>PermissionGroup, Module, Page + 2 junction</td><td style="text-align:center">8</td></tr>
+<tr><td><b>B</b></td><td>Counter, Area, Table</td><td>—</td><td>TableLock</td><td style="text-align:center">4</td></tr>
+<tr><td><b>C</b></td><td>Category, Item, ChoiceCategory, PriceTable, PriceVariant, SetMenu, SetMenuDetail, UoM</td><td><b>ItemCategory</b>(IsMain), <b>Modifier</b>(ExtraPrice), <b>PriceEntry</b>(Price), <b>ItemUoMConversion</b>(Factor)</td><td>PriceVariantArea, AreaMenuCategory</td><td style="text-align:center">13</td></tr>
+<tr><td><b>D</b></td><td>KitchenStation, Printer, DiscountPolicy, PrintTemplate, PrintConfig, StaffNotification, IngredientLock</td><td>—</td><td>Shift, PosTerminal, CustomerDisplay, PrintJob, DiscountPolicyCondition, NotificationReadState, ItemAreaLock, KitchenOrderPin</td><td style="text-align:center">15</td></tr>
+<tr><td><b>E</b></td><td><b>Ticket, Order, CartItem, OrderItem, TicketPaymentDetail, TicketItemSum, TicketInvoice, TicketInvoiceLine, CashDrawerSession</b></td><td>—</td><td>CartItemDetail, OrderItemDetail, EInvoice, PaymentTransaction, PaymentMethod, CancellationReason, Denomination, CashDrawerCashCount</td><td style="text-align:center">17</td></tr>
+<tr><td><b>F</b></td><td>Reservation</td><td>—</td><td>ReservationTable</td><td style="text-align:center">2</td></tr>
+<tr><td><b>G</b></td><td><b>ScheduleTemplate, ScheduleTemplateLine, Schedule, ScheduleAssignment, ShiftSwapRequest</b></td><td>—</td><td>WorkPosition (planned)</td><td style="text-align:center">5</td></tr>
+<tr><td><b>H</b></td><td>ItemStock, StockMovement, BomLine</td><td>—</td><td>ItemUoMConversion</td><td style="text-align:center">4</td></tr>
+<tr><td><b>I</b></td><td>AiConversation, AiMessage, AiNotification</td><td>—</td><td>AiToolCallLog, RagDocumentChunk</td><td style="text-align:center">5</td></tr>
+<tr><td><b>J</b></td><td>AuditLog, DomainVersion</td><td>—</td><td>ConfigValue, RoundingConfig</td><td style="text-align:center">4</td></tr>
+<tr style="font-weight:bold;background:#e8f5e9"><td>TỔNG</td><td>35 entities + 34 relationships (⬦)</td><td>4 associative</td><td>38 gộp/ẩn</td><td style="text-align:center">77</td></tr>
+</table>
+
+<p class="note"><b>Chen notation:</b> ⬦ = Relationship diamond. Cardinality (1, N, M, 0..1) trên đường nối. Associative Entity (▭+⬦): <i>ItemCategory</i>, <i>Modifier</i>, <i>PriceEntry</i>, <i>ItemUoMConversion</i>(ternary).</p>
+
+</body>
+</html>
