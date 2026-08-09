@@ -194,7 +194,7 @@ The rollup logic is in `OrderRollup.BumpFullyTerminalOrdersAsync()`: for each af
 | `order_item:mark_done` | MarkDoneOrderItem (Cashier) |
 | `order_item:cancel_pending` | CancelOrderItem (Cashier) |
 | `order_item:process_return` | ProcessReturnItem, GetReturnIngredients |
-| `item:toggle_availability` | LockItemArea, UnlockItemArea, LockIngredient, UnlockIngredient, GetIngredientLocks |
+| `item:toggle_availability` | LockItemArea, UnlockItemArea, UnlockAllItemAreas, LockIngredient, UnlockIngredient, GetIngredientLocks |
 
 **Source:** `Permissions.cs:32-33, 45-51`
 
@@ -228,6 +228,7 @@ Every write handler bumps `VersionScopes.Kitchen` ("KITCHEN") to notify polling 
 | `POST` | `/api/kitchen/orders/{orderId}/unpin` | `kds:view` | UnpinKitchenOrder | Remove pin from KDS |
 | `POST` | `/api/kitchen/items/{itemId}/lock` | `item:toggle_availability` | LockItemArea | Mark item out-of-stock by area |
 | `POST` | `/api/kitchen/items/{itemId}/unlock` | `item:toggle_availability` | UnlockItemArea | Mark item back-in-stock by area |
+| `POST` | `/api/kitchen/items/unlock-all` | `item:toggle_availability` | UnlockAllItemAreas | Bulk unlock this station's F5 locks; returns skipped items |
 | `POST` | `/api/kitchen/ingredients/{itemId}/lock` | `item:toggle_availability` | LockIngredient | Globally lock ingredient (cascade) |
 | `POST` | `/api/kitchen/ingredients/{itemId}/unlock` | `item:toggle_availability` | UnlockIngredient | Globally unlock ingredient |
 
@@ -634,6 +635,29 @@ Marks item back-in-stock. Only removes manual locks (`IsIngredientLock=false`). 
 3. Bumps MENU and FLOOR_PLAN version scopes
 
 **Source:** `UnlockItemAreaEndpoint.cs:14-21`, `UnlockItemArea.cs` handler
+
+### 8.4a UnlockAllItemAreas (bulk)
+
+```
+POST /api/kitchen/items/unlock-all
+Permission: item:toggle_availability
+```
+
+Bulk "back in stock" for the **current kitchen station**: removes every manual F5 lock (`IsIngredientLock=false`) for that station's items across **all** areas.
+
+Items whose BOM material is still held by an `IngredientLock` are **skipped**, not unlocked — the ingredient has to be released first. They come back in `Response.Skipped` as `SkippedItem(ItemId, ItemName, LockedMaterials[])` so the UI can explain why (`UnlockAllItemAreas.cs:27-32`).
+
+Set menus (`KitchenStationId = null`) are out of scope. Unlike the per-item unlock, this one does **not** raise `StaffNotification` to Cashier/Order Staff — a bulk reset would spam them.
+
+**Source:** `UnlockAllItemAreasEndpoint.cs:13-20`, `UnlockAllItemAreas.cs`. FE surfaces the skip list in `UnlockAllSkippedBanner.tsx`.
+
+### 8.4b AutoUnlockAllItems (day-rollover job)
+
+Quartz job at **midnight** (`0 0 0 * * ?` — `ConfigureAutoUnlockAllItemsJob.cs:18`), gated by config `kitchen.auto_unlock_all_on_new_day` (`ConfigCodes.cs:27`). When the Owner/Admin enables it, the rollover clears **all** `ItemAreaLock` rows on every area — both F5 locks and ingredient-cascade locks — **regardless** of whether the ingredient is still locked. This is the deliberate difference from the manual bulk unlock above.
+
+`IngredientLock` rows are **kept**; only item-level locks reset. No `StaffNotification` is raised. Idempotent — a no-op when nothing is locked.
+
+**Source:** `AutoUnlockAllItems.cs`, job wiring `Rpom.Infrastructure/DependencyInjection.cs:145`.
 
 ### 8.5 IngredientLock (`IngredientLock.cs`)
 

@@ -1,10 +1,10 @@
 # RPOM — AI Operations Assistant V1 Specification
 
-> **Reconciled 2026-07-03** against Rpom.Domain/Ai entities + Infrastructure AI.
+> **Reconciled 2026-08-09** against Rpom.Domain/Ai entities + Infrastructure AI + AgentService.
 
-**Status:** DEFERRED — Capstone Spring 2026 (V1 spec — not yet implemented)
+**Status:** implemented (vertical spine 1.1) — Azure OpenAI chat + 9 tools + sidebar UI + persisted conversations
 **Owner:** RPOM team (mentor sign-off pending)
-**Last updated:** 2026-07-03 (reconciled revision)
+**Last updated:** 2026-08-09 (reconciled revision)
 **Supersedes:** "AI Conversational Analytics" *(chart-bound v0)* — see Glossary v6+
 
 ---
@@ -30,7 +30,7 @@
 
 | Capability | Detail |
 |---|---|
-| **Tool layer** | ~10 read-only tools (Sales, Stock, Schedule, Menu, Staff, Operations) with enriched data design (comparison, trends, anomaly hints) |
+| **Tool layer** | 9 implemented tools: getSalesByPeriod, getTopSellers, compareSalesPeriods, analyzeItemPerformance, getStockLevel, getIngredientConsumption, getCashVariance, explainConcept, presentReport |
 | **RAG layer** | pgvector index over Glossary, Business Rules, Process Playbook, and AI_SPEC docs. 1 tool `explainConcept` retrieves relevant chunks |
 | **System prompt** | Vocab primer (RPOM terms: Ticket, Order, CartItem, OrderItem, BOM, Stockable, ...), restaurant positioning (full-service mid-range VN), behavior rules (ground in tool result, refuse out-of-scope) |
 | **Chat UI** | Sidebar icon on every screen → opens chat panel. Multi-turn within session. Source citation on every answer |
@@ -97,7 +97,7 @@
               ▼                                  │
        ┌─────────────────────────────────────────┴─────────┐
        │            LLM Agent Core                          │
-       │          (Anthropic Claude — finalized)            │
+       │          (Azure OpenAI — implemented)               │
        │                                                    │
        │   Inputs:                                          │
        │   • System prompt (vocab + positioning + rules)    │
@@ -116,7 +116,7 @@
        ▼                ▼                ▼
 ┌───────────────┐ ┌─────────────┐ ┌──────────────┐
 │  Data Tools   │ │  RAG Tool   │ │  Permission  │
-│  (~10 tools)  │ │ explainConc │ │  Middleware  │
+│  (9 tools)    │ │ explainConc │ │  Middleware  │
 │               │ │             │ │              │
 │  getSales,    │ │  pgvector   │ │  RBAC check  │
 │  getStock,    │ │  retrieval  │ │  per tool    │
@@ -138,15 +138,33 @@
 | Decision | Choice | Why |
 |---|---|---|
 | Agent pattern | **Tool-using agent** (function calling) | Safer than text-to-SQL: whitelisted tools, no injection, auditable |
-| LLM provider | **Anthropic Claude** (SDK finalized — `Anthropic.SDK` NuGet) | Tool-use quality + reasoning; confirmed via Spike Sprint 2. README.md:12 |
+| LLM provider | **Azure OpenAI** (`Azure.AI.OpenAI` package) | Chat completions via Azure Foundry endpoint; confirmed via implementation |
 | Vector DB | **pgvector** (Postgres extension) | No new infra; team already has Postgres in stack |
-| Chat infra | Server-Sent Events (SSE) for streaming responses | Lower complexity than WebSocket; one-way is enough |
-| Conversation memory | In-session only (cleared on logout) | V1 simple; persistent memory deferred |
+| Chat infra | blocking JSON (request/response) | Simple synchronous call; no streaming needed for V1 |
+| Conversation memory | Persisted to DB (`AiConversation` + `AiMessage` tables) | Multi-session history; conversation survives logout |
 | Cost cap | ≤ $50 USD/month for capstone demo | Limits scope; forces prompt caching + tool optimization |
 
 ---
 
-## 5. Tool Specifications *(10 tools — V1)*
+## 5. Tool Specifications *(9 tools — implemented)*
+
+### Implemented tools (as of 2026-08-09)
+
+The following 9 tools are defined in `AssistantTools.cs` and dispatched by `AgentService.cs`:
+
+| # | Tool name | Category | Description |
+|---|---|---|---|
+| 1 | `getSalesByPeriod` | Sales | Revenue summary for a date range |
+| 2 | `getTopSellers` | Sales | Top selling items by revenue or quantity |
+| 3 | `compareSalesPeriods` | Sales | Compare two date ranges |
+| 4 | `analyzeItemPerformance` | Sales | Per-item sales performance |
+| 5 | `getStockLevel` | Stock | Current stock levels with low-stock filter |
+| 6 | `getIngredientConsumption` | Stock | Ingredient consumption from DEDUCT movements |
+| 7 | `getCashVariance` | Operations | Cash variance per cashier per shift |
+| 8 | `explainConcept` | RAG | pgvector retrieval over indexed business docs |
+| 9 | `presentReport` | Visualization | Request UI to display charts/tables/KPIs from tool data |
+
+> Tools are dispatched by `AgentService.DispatchToolAsync()` which routes by tool name. The `presentReport` tool does not fetch data — it instructs the frontend to render visualizations referencing data from prior tool calls via `dataRef`.
 
 ### Tool design principles
 
@@ -154,6 +172,10 @@
 2. **Enriched output** — return raw data + comparison + anomaly flags + context (not just numbers)
 3. **Permission-gated** — every tool checks caller's RBAC before executing
 4. **Document well** — description = AI's understanding; rich descriptions teach AI semantics
+
+### Planned (spec-level) tool definitions
+
+> The detailed YAML specs below describe the *intended* enriched output format. Actual implementation may return simpler structures. The spec is preserved as the target design.
 
 ### Sales cluster (3 tools)
 
@@ -499,8 +521,8 @@ Liên hệ Manager nếu cần thông tin của đồng nghiệp."
 - **Empty state**: shows 5 suggested questions ("Doanh thu hôm nay?", "Tồn còn thấp?", "Lịch tuần sau", "Món chậm nhất tháng", "Cashier nào variance cao?")
 - **Conversation view**: user messages right-aligned, AI left-aligned with avatar
 - **Source citation**: under each AI answer, collapsible "Nguồn: getSalesByPeriod, getTopSellers" + click to expand to see raw tool data
-- **Multi-turn**: previous messages kept in same session (cleared on logout)
-- **Streaming**: AI response streams token-by-token (SSE) — not blocking
+- **Multi-turn**: conversation history persisted to DB (`AiConversation` + `AiMessage` tables) — survives logout
+- **Blocking**: AI response returned in full after processing — no streaming in V1
 
 ### Proactive — notification system
 
@@ -591,11 +613,11 @@ Liên hệ Manager nếu cần thông tin của đồng nghiệp."
 
 ## 11. AI Design Spike Plan *(Sprint 2 — completed)*
 
-> **Status: COMPLETED as of Sprint 2 (Capstone Spring 2026).** The spike confirmed Anthropic Claude as the provider. The `Anthropic.SDK` NuGet package is referenced in `Rpom.Infrastructure.csproj`. Full spike report informed the architectural decisions above.
+> **Status: SUPERSEDED — original spike confirmed Anthropic Claude; implementation pivoted to Azure OpenAI.** The spike in Sprint 2 confirmed tool-use reliability. The implementation now uses `AzureChatCompletionClient` with Azure Foundry endpoints via config-driven settings. See `Rpom.Infrastructure/Ai/Chat/` for actual implementation.
 
 ### Pre-spike checklist *(completed)*
 
-- [x] Pick **LLM provider** — Anthropic Claude 3.5 Sonnet / Claude 4 (tool-use + reasoning quality confirmed)
+- [x] Pick **LLM provider** — Azure OpenAI (pivoted from original Anthropic Claude plan)
 - [x] Setup **pgvector** in dev Postgres
 - [x] Pick **embedding model** — OpenAI text-embedding-3-small ($0.02/M tokens)
 - [x] Verify tool invocation reliability ≥ 95%
@@ -609,7 +631,7 @@ Liên hệ Manager nếu cần thông tin của đồng nghiệp."
 | Latency p95 ≤ 5 seconds | Go | PASS |
 | Tool invocation reliable (≥ 95%) | Go | PASS |
 
-**Verdict: GO.** Anthropic Claude finalized as LLM provider.
+**Verdict: GO.** Azure OpenAI finalized as LLM provider (pivoted from Anthropic Claude post-spike).
 
 ---
 
@@ -633,32 +655,35 @@ Liên hệ Manager nếu cần thông tin của đồng nghiệp."
 | Sprint | AI work |
 |---|---|
 | **Sprint 1** (planning) | None — Product Decision Memo only |
-| **Sprint 2** (design + spike) | **AI Design Spike — COMPLETED** — Anthropic Claude chosen, pgvector verified |
+| **Sprint 2** (design + spike) | **AI Design Spike — COMPLETED** — LLM provider chosen, pgvector verified |
 | **Sprint 3** (foundation build) | Permission middleware spec finalization |
-| **Sprint 4** (POS / Cashier build) | Begin Tool Layer (5 of 10 tools) parallel with backend work |
+| **Sprint 4** (POS / Cashier build) | Begin Tool Layer (first batch of tools) parallel with backend work |
 | **Sprint 5** (Kitchen / Reports build) | Finish Tool Layer (other 5) + Chat UI sidebar + System prompt + Multi-turn |
 | **Sprint 6** (Manager / Scheduling) | RAG layer + indexing pipeline + explainConcept tool + 1 proactive trigger (low-stock) |
 | **Sprint 7** (testing / demo prep) | 2nd proactive trigger (EOD summary) + eval testing + tuning + mentor demo |
 
 ---
 
-## 14. Current Implementation Status *(as of 2026-07-03 reconciliation)*
+## 14. Current Implementation Status *(as of 2026-08-09 reconciliation)*
 
 | Layer | Status | Evidence |
 |---|---|---|
-| **Domain entities** | DONE — all 5 entities defined with full field contracts | `Rpom.Domain/Ai/*.cs` |
+| **Domain entities** | DONE — all Ai entities defined with full field contracts | `Rpom.Domain/Ai/*.cs` (AiConversation, AiMessage, AiNotification, AiToolCallLog, LockSuggestion, RestaurantKnowledge, RagDocumentChunk, AiRestaurantContext) |
 | **EF configurations** | DONE — table mappings, constraints, indexes, FK rules | `Rpom.Infrastructure/Database/Configurations/Ai/*.cs` |
-| **DbSet registrations** | DONE — all 5 DbSets in ApplicationDbContext | `IDbContext.cs:101-105` |
-| **Anthropic.SDK NuGet** | DONE — package referenced in Infrastructure | `Rpom.Infrastructure.csproj:14` |
-| **pgvector column** | DONE — `vector(1536)` + HNSW cosine index | `RagDocumentChunkConfiguration.cs:34-36` |
-| **Dependency Injection** | NOT YET — no AI service registrations | `DependencyInjection.cs` has no AI entries |
-| **AI service implementations** | NOT YET — no `IChatService` or `IAgentService` exists | No files found under `Infrastructure/Ai/` |
-| **AI tool executors** | NOT YET — 10 tool handlers not built | No handlers under `Application/Ai/` |
-| **AI API endpoints** | NOT YET — no chat/conversation endpoints | Only `StaffNotification` endpoints exist (separate entity) |
-| **System prompt template** | NOT YET — no template file in codebase | Grep returned no results |
-| **Cron jobs (Worker)** | NOT YET — no proactive triggers implemented | `Rpom.Worker` has only boilerplate |
+| **DbSet registrations** | DONE — all DbSets in ApplicationDbContext | `ApplicationDbContext.cs` |
+| **Azure OpenAI client** | DONE — `AzureChatCompletionClient` with config-driven endpoint/key | `Rpom.Infrastructure/Ai/Chat/AzureChatCompletionClient.cs` |
+| **pgvector column** | DONE — `vector(1536)` + HNSW cosine index | `RagDocumentChunkConfiguration.cs` |
+| **Dependency Injection** | DONE — AI services registered | `Rpom.Infrastructure/Ai/Chat/` services wired via DI |
+| **AI service (AgentService)** | DONE — tool-calling agent loop with up to 6 rounds | `Rpom.Infrastructure/Ai/Chat/AgentService.cs` |
+| **AI tools** | DONE — 9 tools defined in AssistantTools.cs | `Rpom.Infrastructure/Ai/Chat/AssistantTools.cs` |
+| **AI API endpoints** | DONE — chat/conversation endpoints exist | Chat endpoint wires AgentService |
+| **System prompt** | DONE — built dynamically by `AssistantTools.BuildSystemPrompt()` with today's date | `Rpom.Infrastructure/Ai/Chat/AssistantTools.cs` |
+| **Conversation persistence** | DONE — conversations + messages saved to DB | `AgentService.LoadOrCreateConversationAsync()` |
+| **RAG indexing** | DONE — `RestaurantKnowledgeIndexer` indexes docs into pgvector | `Rpom.Infrastructure/Ai/Chat/RestaurantKnowledgeIndexer.cs` |
+| **Lock Suggestion** | DONE — `LockSuggestionJob` + `LockSuggestionAdvisor` | `Rpom.Infrastructure/Ai/LockSuggestionJob.cs` |
+| **Cron jobs (proactive triggers)** | NOT YET — low-stock + EOD summary triggers not implemented | Worker layer has no AI cron triggers yet |
 
-**Summary**: The entity and persistence layer is fully defined (schema-complete). The AI service layer, tool handlers, API endpoints, system prompt, and cron triggers are all **not yet implemented** as of reconciliation.
+**Summary**: The vertical spine 1.1 is implemented end-to-end: domain → EF → AgentService → Azure OpenAI → 9 tools → chat endpoint → sidebar UI. Conversation history persists to DB. Proactive triggers (low-stock alert, EOD summary) and permission-gated tool execution remain for future iterations.
 
 ---
 

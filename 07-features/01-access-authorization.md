@@ -163,7 +163,11 @@ THE page-access assignment table. Direct M:N account ↔ page.
 | `PUT` | `/api/access/staff-accounts/{id}/page-access` | Authenticated | `SetStaffPageAccess.Command` | `page_access:assign` | Full-replace page-access grants | `SetStaffPageAccessEndpoint.cs:14` |
 | `GET` | `/api/access/staff-accounts/{id}/permissions` | Authenticated | `GetStaffPermissions.Query` | `permission:assign` | Full permission catalog with granted flags | `GetStaffPermissionsEndpoint.cs:13` |
 | `PUT` | `/api/access/staff-accounts/{id}/permissions` | Authenticated | `SetStaffPermissions.Command` | `permission:assign` | Full-replace permission grants | `SetStaffPermissionsEndpoint.cs:14` |
+| `POST` | `/api/access/roles` | Authenticated | `CreateRole.Command` | `staff_account:manage` | Create a custom (non-system) role (code must be unique, UPPER_SNAKE) | `CreateRoleEndpoint.cs:14` |
+| `PUT` | `/api/access/roles/{id}` | Authenticated | `UpdateRole.Command` | `staff_account:manage` | Rename / re-describe a custom role (system roles rejected) | `UpdateRoleEndpoint.cs:14` |
+| `DELETE` | `/api/access/roles/{id}` | Authenticated | `DeleteRole.Command` | `staff_account:manage` | Delete a custom role (system roles or roles with accounts rejected) | `DeleteRoleEndpoint.cs:14` |
 | `GET` | `/api/access/roles` | Authenticated | `ListRoles.Query` | `staff_account:manage` | Active roles with account counts | `ListRolesEndpoint.cs:13` |
+| `GET` | `/api/access/roles/assignable` | Authenticated | `ListAssignableRoles.Query` | `staff_account:manage` | Roles assignable to staff (excludes MANAGER, ADMIN_VENDOR) | `ListAssignableRolesEndpoint.cs:13` |
 | `GET` | `/api/access/role-page-defaults/{roleCode}` | Authenticated | `GetRolePageDefault.Query` | `page_access:assign` | Default page-access template for a role | `GetRolePageDefaultEndpoint.cs:13` |
 | `GET` | `/api/access/role-permission-defaults/{roleCode}` | Authenticated | `GetRolePermissionDefault.Query` | `permission:assign` | Default permission codes for a role | `GetRolePermissionDefaultEndpoint.cs:13` |
 
@@ -171,16 +175,27 @@ THE page-access assignment table. Direct M:N account ↔ page.
 
 Every operational endpoint across all personas (Cashier, Order, Kitchen, ERP) gate with `.RequireAuthorization()`. The permission code is used as the policy name, dynamically resolved by `PermissionAuthorizationPolicyProvider` into a `PermissionRequirement` (`Rpom.Infrastructure/Authorization/PermissionAuthorizationHandler.cs:8-21`).
 
-Key permissions used across the system (`Rpom.Application/Access/Permissions.cs:17-109`):
+All permissions defined in the system (`Rpom.Application/Access/Permissions.cs:17-134`):
+
+#### Common
 
 | Permission constant | Code string | Used on |
 |---|---|---|
 | `StaffLogin` | `staff:login` | (implicit — login is anonymous) |
-| `StaffAccountManage` | `staff_account:manage` | Staff account CRUD endpoints |
-| `RoleManage` | `role:manage` | (reserved — no endpoint yet) |
-| `PermissionAssign` | `permission:assign` | Get/Set permissions endpoints |
-| `PageAccessAssign` | `page_access:assign` | Get/Set page-access endpoints |
+
+#### Master Data (Owner/Manager via NextERP)
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `MasterDataView` | `master_data:view` | Master data read endpoints |
+| `MasterDataManage` | `master_data:manage` | Master data write endpoints |
+
+#### POS — Order Staff + Cashier
+
+| Permission constant | Code string | Used on |
+|---|---|---|
 | `TicketOpen` | `ticket:open` | OpenTicket |
+| `TicketViewDetail` | `ticket:view_detail` | GetTicketDetails |
 | `TicketTransfer` | `ticket:transfer` | TransferTable |
 | `TicketMerge` | `ticket:merge` | MergeTicket |
 | `TicketSplit` | `ticket:split` | SplitTicket |
@@ -188,27 +203,123 @@ Key permissions used across the system (`Rpom.Application/Access/Permissions.cs:
 | `OrderAddItems` | `order:add_items` | AddCartItem, UpdateCartItem, RemoveCartItem |
 | `OrderSendKitchen` | `order:send_kitchen` | SendOrder |
 | `OrderItemCancelPending` | `order_item:cancel_pending` | CancelOrderItem |
-| `OrderItemMarkDone` | `order_item:mark_done` | MarkDoneOrderItem |
 | `OrderItemRefundLine` | `order_item:refund_line` | AddRefundLine |
+| `ReservationView` | `reservation:view` | Reservation list/detail endpoints |
+| `ReservationCreate` | `reservation:create` | CreateReservation |
+| `ReservationSeat` | `reservation:seat` | SeatReservation |
+| `ReservationCancel` | `reservation:cancel` | CancelReservation |
+| `NotificationView` | `notification:view` | Notification endpoints |
+
+#### POS — Ticket Management
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `TicketList` | `ticket:list` | ListTickets |
+| `TicketAuditLog` | `ticket:audit_log` | GetTicketAuditLog |
+
+#### KDS — Kitchen Staff
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `KdsView` | `kds:view` | SelectKitchenStation, KDS endpoints |
 | `OrderItemStartCooking` | `order_item:start_cooking` | StartCookOrderItem |
 | `OrderItemMarkReady` | `order_item:mark_ready` | MarkReadyOrderItem |
+| `OrderItemMarkDone` | `order_item:mark_done` | MarkDoneOrderItem |
 | `OrderItemProcessReturn` | `order_item:process_return` | ProcessReturnItem |
-| `KdsView` | `kds:view` | SelectKitchenStation, KDS endpoints |
-| `PaymentCash` | `payment:cash` | CreateCashPayment |
-| `PaymentQr` | `payment:qr` | CreateQrPayment |
+| `ItemToggleAvailability` | `item:toggle_availability` | ToggleItemAvailability |
+
+#### Cashier — Payment + Cash Drawer
+
+| Permission constant | Code string | Used on |
+|---|---|---|
 | `CashDrawerOpen` | `cash_drawer:open` | OpenCashDrawer |
 | `CashDrawerClose` | `cash_drawer:close` | CloseCashDrawer |
-| `TicketClose` | `ticket:close` | CloseTicket |
+| `CashDrawerViewSummary` | `cash_drawer:view_summary` | GetCashDrawerSummary |
+| `PaymentCash` | `payment:cash` | CreateCashPayment |
+| `PaymentQr` | `payment:qr` | CreateQrPayment |
+| `PaymentCancelPending` | `payment:cancel_pending` | CancelPendingPayment |
+| `PaymentDeleteRecord` | `payment:delete_record` | DeletePaymentRecord |
+| `CashDocumentCreateReceive` | `cash_document:create_receive` | CreateCashReceiveVoucher |
+| `CashDocumentCreatePayment` | `cash_document:create_payment` | CreateCashPaymentVoucher |
+| `CashDocumentVoid` | `cash_document:void` | VoidCashDocument |
+| `CashDocumentView` | `cash_document:view` | ViewCashDocuments |
 | `TicketApplyDiscount` | `ticket:apply_discount` | ApplyDiscountPolicy |
-| `ReportRevenue` | `report:revenue` | RevenueReport endpoints |
-| `ReportExportExcel` | `report:export_excel` | ExportReport |
-| `ConfigManage` | `config:manage` | UpdateConfigValue |
-| `UpdateRoundingConfig` | `rounding_config:update` | UpdateRoundingConfig |
-| `EInvoiceIssue` | `e_invoice:issue` | (reserved) |
-| `PrintTrigger` | `print:trigger` | EnqueuePrintJob |
-| `CashierViewMenu` | `menu:view_cashier` | GetMenu (Cashier POS) |
+| `TicketClose` | `ticket:close` | CloseTicket |
 | `CashierFloorPlan` | `floor_plan:view_cashier` | GetFloorPlan |
 | `CashierViewTicket` | `ticket:view_cashier` | GetTicketDetails, GetTicketsOnTable |
+| `CashierViewMenu` | `menu:view_cashier` | GetMenu (Cashier POS) |
+
+#### Printing
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `PrintTrigger` | `print:trigger` | EnqueuePrintJob |
+| `PrintConfigManage` | `print:config_manage` | Print config management endpoints |
+| `PrintServiceAccess` | `print:service_access` | Print Service service-account scope (poll jobs, post status, sync, register) |
+
+#### Reporting — Manager/Owner
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `ReportRevenue` | `report:revenue` | RevenueReport endpoints |
+| `ReportShift` | `report:shift` | ShiftReport endpoints |
+| `ReportItemConsumption` | `report:item_consumption` | ItemConsumptionReport endpoints |
+| `ReportExportExcel` | `report:export_excel` | ExportReport |
+
+#### AI Operations Assistant
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `AiAsk` | `ai:ask` | AI assistant query endpoints |
+| `AiViewNotifications` | `ai:view_notifications` | AI notification endpoints |
+| `AiKnowledgeManage` | `ai:knowledge_manage` | AI knowledge base management |
+| `AiMonitor` | `ai:monitor` | AI monitoring endpoints |
+
+#### AI Lock Suggestion — Kitchen Staff / Manager / Owner
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `AiLockSuggestionView` | `ai_lock_suggestion:view` | View AI lock suggestions |
+| `AiLockSuggestionReview` | `ai_lock_suggestion:review` | Review AI lock suggestions |
+| `AiLockSuggestionManage` | `ai_lock_suggestion:manage` | Manage AI lock suggestions |
+
+#### Access Control — Owner
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `StaffAccountManage` | `staff_account:manage` | Staff account CRUD + Role CRUD endpoints |
+| `RoleManage` | `role:manage` | CreateRole, UpdateRole, DeleteRole (reserved for future granular gating) |
+| `PermissionAssign` | `permission:assign` | Get/Set permissions endpoints |
+| `PageAccessAssign` | `page_access:assign` | Get/Set page-access endpoints |
+
+#### Configuration — Owner/Manager
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `ConfigView` | `config:view` | Read config values |
+| `ConfigManage` | `config:manage` | UpdateConfigValue |
+| `UpdateRoundingConfig` | `rounding_config:update` | UpdateRoundingConfig |
+
+#### E-Invoice (Cashier)
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `EInvoiceIssue` | `e_invoice:issue` | (reserved) |
+| `EInvoiceView` | `einvoice:view` | View e-invoice details |
+| `EInvoiceUpdateBuyer` | `einvoice:update_buyer` | Update e-invoice buyer info |
+| `EInvoicePublish` | `einvoice:publish` | Publish e-invoice |
+| `EInvoiceCancel` | `einvoice:cancel` | Cancel e-invoice |
+
+#### Staff Scheduling — Manager + Staff
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `ScheduleTemplateManage` | `schedule:template_manage` | Manage schedule templates |
+| `ScheduleManage` | `schedule:manage` | Manage schedules |
+| `ScheduleView` | `schedule:view` | View all schedules |
+| `ScheduleViewOwn` | `schedule:view_own` | View own schedule |
+| `SwapRequest` | `swap:request` | Request shift swap |
+| `SwapApprove` | `swap:approve` | Approve shift swap |
 
 ## 4. Detailed Flows
 
@@ -315,6 +426,13 @@ Key permissions used across the system (`Rpom.Application/Access/Permissions.cs:
 ### 4.5 Role CRUD
 
 **List**: `GET /api/access/roles` → returns all active roles with account count + description (`ListRoles.cs`). Permission `staff_account:manage`.
+
+**Assignable list**: `GET /api/access/roles/assignable` → same permission, but **excludes the elevated
+`MANAGER` and `ADMIN_VENDOR`**; returns `{ id, code, name, description }` for the rest, custom roles
+included (`ListAssignableRoles.cs`). Use it to populate a role picker when creating or editing a
+staff account. It is a **separate** endpoint rather than a filter on `ListRoles` because the account
+window's role tree must keep listing every role — otherwise existing Manager accounts would have
+nowhere to appear.
 
 **Custom-role CRUD** (all `staff_account:manage`) — added 2026-07-20, managed from the role panel in NextERP `WinStaffAccount`:
 - `POST /api/access/roles` `{ code, name, description? }` → creates a **non-system** role; `Code` unique + `UPPER_SNAKE`. (`CreateRole.cs`)

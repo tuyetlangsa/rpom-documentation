@@ -38,7 +38,7 @@ The universal product master. Hub of Areas C, D, E, H, and I.
 | `Name` | string(200) | Display name |
 | `Description` | string(500)? | Optional |
 | `ImageUrl` | string(500)? | Cloudinary URL or paste URL |
-| `BaseUomId` | int FK | → Uom.Id. Alternative units via `ItemUomConversion` (Area H) |
+| `BaseUomId` | int FK | → Uom.Id. **Immutable after creation** (inventory doc §10.2.6.1). Alternative units via `ItemUomConversion` (Area H) |
 | `VatPercent` | decimal(5,2) | VAT percentage, e.g. 10.00 for 10% |
 | `IsStockable` | bool | `true` → has `ItemStock` row + `StockMovement` ledger (Area H). Source of truth for stockable logic |
 | `HasRecipe` | bool | `true` → consumption deducts materials via `BomLine`. Only meaningful when `IsStockable=true` |
@@ -467,6 +467,7 @@ When a parent category is assigned, GetMenu expands it to all descendants via `P
 | Exactly 1 main category | `CreateItem.Validator` | `RuleFor(x => x.Categories).Must(cs => cs.Count(c => c.IsMain) == 1)` |
 | Code case-insensitive unique | `CreateItem.Handler` | DB unique index + pre-check: `AnyAsync(x => x.Code.ToLower() == codeLower)` |
 | Code unique on update (exclude self) | `UpdateItem.Handler` | `AnyAsync(x => x.Id != request.Id && x.Code.ToLower() == codeLower)` |
+| **BaseUomId immutable after creation** | `UpdateItem.Handler` | `request.BaseUomId != entity.BaseUomId` → `ItemErrors.BaseUomImmutable`. Stock, UoM conversions and BOM lines are all denominated in it — see inventory doc §10.2.6.1 |
 | BaseUom must be active | `CreateItem.Handler` | `Where(u => u.Id == request.BaseUomId && u.IsActive)` |
 | KitchenStation must be active | `CreateItem.Handler` | `Where(s => s.Id == request.KitchenStationId.Value && s.IsActive)` |
 | All CategoryIds must exist | `CreateItem.Handler` | `cats.Count != categoryIds.Count` → failure |

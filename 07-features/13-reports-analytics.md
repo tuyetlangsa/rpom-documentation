@@ -69,6 +69,19 @@ public sealed record ReportFilter(
 - Revenue/Detail/Item/Category etc: `From ?? now.Date.AddDays(-30)`, `To ?? now.Date.AddDays(1).AddTicks(-1)`
 - Shift Report: `From ?? now.Date.AddDays(-7)` (shorter default — shifts are high-volume)
 
+### 2.1 Filter dropdown data (lookups)
+
+`WinReports.tsx` populates the Quầy / Khu / Ca / Danh mục dropdowns by fetching four lookup endpoints on mount (`useResource` + `lookupsApi`). Without these props `ReportFilterBar` shows only the "Tất cả X" placeholder.
+
+| Dropdown | FE call | Endpoint | Auth |
+|---|---|---|---|
+| Quầy (counter) | `lookupsApi.getCounters()` | `GET /api/lookups/counters` | AllowAnonymous |
+| Khu (area) | `lookupsApi.getAreas()` | `GET /api/lookups/areas` | authenticated |
+| Ca (shift) | `lookupsApi.getShifts()` | `GET /api/lookups/shifts` | authenticated |
+| Danh mục (category) | `lookupsApi.getCategories()` | `GET /api/lookups/categories` | authenticated |
+
+`GetAreas` / `GetCategories` are lightweight lookup handlers (`Rpom.Application/Lookups/GetAreas`, `.../GetCategories`) returning only `{ Id, Name, ... }` for active rows, ordered by `DisplayOrder`. They require **only authentication** (not `MasterDataView`) so every role permitted to view reports can use the filters — deliberately separate from the master-data `GET /api/areas` and `GET /api/categories` (which need `MasterDataView`).
+
 **Default behavior with nulls**: a null filter parameter means "all" — no WHERE clause applied.
 
 ---
@@ -100,15 +113,16 @@ public sealed record Query(ReportFilter Filter, string? GroupBy = "day") : IQuer
 
 #### Query logic (lines 50-181)
 
-1. **Filter invoices**: `db.TicketInvoices.Where(ClosedAt in [from, to])` + optional CounterId/AreaId/ShiftId
-2. **Payments**: resolved from `db.TicketPaymentDetails` via matching `TicketId`s, status=SUCCESS
+1. **Filter invoices**: `db.TicketInvoices.Where(ClosedAt in [from, to])` + optional CounterId/AreaId/ShiftId, via the reusable `FilteredInvoices(from, to)` local function
+2. **Payments**: resolved from `db.TicketPaymentDetails` (status=SUCCESS), with `PaymentMethod.Code` projected via an explicit `Join` to `db.PaymentMethods` — **no lazy-loading, no `Include`** (lazy proxies are off, so reading `p.PaymentMethod.Code` on a cold DbContext would NRE)
 3. **Items sold**: sum of `TicketInvoiceLine.Quantity` for matching invoices
-4. **Cancelled items**: queried from `db.OrderItems` with `Status == OrderItemStatus.Cancelled` in date range
-5. **Open tickets**: count of `Tickets.Where(Status == Open)` (not date-filtered — real-time)
-6. **Cancelled tickets**: count of `Tickets.Where(Status == Cancelled && CancelledAt in range)`
-7. **Comparison metrics**:
-   - `prevPeriodRevenue`: equal-length period immediately before FromDate
-   - `sameDowLastWeekRevenue`: same day-of-week, 7 days earlier
+4. **Cancelled items**: queried from `db.OrderItems` with `Status == OrderItemStatus.Cancelled` in date range — used only for `CancelledItemCount` (row count) and `CancellationRate` (cancelled **quantity** ÷ (sold + cancelled quantity)). **Not** used for refund amount.
+5. **Refund amount**: `Σ TicketInvoice.RefundAmount` over the filtered invoices — the real refund recorded on the immutable bill. Cancelling a PENDING item removes it from the bill via recompute (CLAUDE.md §24); it does not refund money, so cancelled-item `LineTotal` is **not** a refund source.
+6. **Open tickets**: count of `Tickets.Where(Status == Open)` (not date-filtered — real-time)
+7. **Cancelled tickets**: count of `Tickets.Where(Status == Cancelled && CancelledAt in range)`
+8. **Comparison metrics** — all three run through `FilteredInvoices(...)` so they honour the same counter/area/shift filter as the base period (never a filtered period vs an unfiltered baseline):
+   - `prevPeriodRevenue`: **equal-length** period immediately before FromDate (full span `to − from`, not half)
+   - `sameDowLastWeekRevenue`: same window shifted 7 days earlier
    - `thirtyDayAvgRevenue`: average daily revenue over last 30 days, scaled by current bill count
 
 #### Response
@@ -188,6 +202,10 @@ public sealed record SummaryRow(
     decimal TotalPaid, decimal AverageBill);
 ```
 
+**Summary is over the whole filtered set, not the current page** — revenue/discount/paid totals are aggregated in SQL (`query.GroupBy(_ => 1).Select(...)`) **before** `Skip/Take`, so paging never changes the summary numbers.
+
+**Header names**: `TicketInvoice` snapshots only `CounterId`/`AreaId`/`ShiftId`, so `AreaName`/`CounterName`/`ShiftName` are resolved with per-page lookup dictionaries against `Counters`/`Areas`/`Shifts` (previously returned empty strings). `PaymentMethods` is the distinct `PaymentMethod.Code` set, projected via `Join` (no `Include`). `Status` is always `"CLOSED"` (invoices exist only for closed tickets).
+
 **Drill-down**: Row click in DetailedRevenueTab navigates to Tab Index 2 (Item Sales Detail) with `ticketId` set — `WinReports.tsx:105-108`.
 
 ---
@@ -241,7 +259,7 @@ public sealed record Query(ReportFilter Filter) : IQuery<IReadOnlyList<Response>
 
 #### Query logic (lines 19-66)
 1. Load `TicketInvoiceLines` filtered by date range + CounterId/AreaId, `.Include(l => l.TicketInvoice)`
-2. Collect distinct `ItemId`s -> query `ItemCategories` with `.Include(ic => ic.Category)` for item-to-category mapping
+2. Collect distinct `ItemId`s -> query `ItemCategories` with `.Include(ic => ic.Category).ThenInclude(c => c.Parent)` for item-to-category mapping (the `ThenInclude` is required — `ParentCategoryName` reads `Category.Parent.Name`, which is null without it)
 3. Each item may belong to multiple categories; the handler takes the **first** `Category` from the lookup (deterministic via `GroupBy().First()`)
 4. Group lines by category -> aggregate quantity, revenue, discount
 5. Order by `TotalRevenue` descending
@@ -254,7 +272,7 @@ public sealed record Response(
     decimal TotalQuantity, decimal TotalRevenue, decimal TotalDiscount);
 ```
 
-**Limitation**: Items without a category mapping fall under `CategoryId = 0` / `"Uncategorized"`. No ParentCategoryName for unclassified items.
+**Limitation**: Items without a category mapping fall under `CategoryId = 0` / `"Uncategorized"` (which has no parent). Classified categories now return `ParentCategoryName` correctly.
 
 ---
 
@@ -276,7 +294,7 @@ public sealed record Query(ReportFilter Filter, int TopN = 10,
 #### Query logic (lines 19-57)
 1. Group `TicketInvoiceLines` by `(ItemId, ItemCode, ItemName)` in date range
 2. Compute `grandTotal` as sum of all items' revenue
-3. Sort descending by `TotalQty` (when `By == "qty"`) or `TotalRev` (default)
+3. Sort descending by `TotalQty` (when `By` is `"quantity"` or the legacy `"qty"` — the FE sends `"quantity"`) or `TotalRev` (default)
 4. Take `TopN`, assign rank, compute `PercentageOfTotal = itemRevenue / grandTotal * 100`
 
 #### Response
@@ -293,7 +311,7 @@ public sealed record Response(
 
 ### 3.6 Item Sales Detail
 
-- **Endpoint**: `GET /api/reports/items/detail?fromDate=&toDate=&categoryId=&counterId=&areaId=&ticketId=&pageNumber=&pageSize=`
+- **Endpoint**: `GET /api/reports/items/detail?fromDate=&toDate=&counterId=&areaId=&ticketId=&pageNumber=&pageSize=` (no `categoryId` — bills are shown whole, so an item-level category filter would still list every line of a matched bill; the param was dropped rather than left declared-but-ignored)
 - **File**: `Rpom.Api/Endpoints/Erp/Reports/ItemSalesDetailEndpoint.cs` (lines 1-31)
 - **Permission**: `Permissions.ReportItemConsumption`
 - **Handler**: `Rpom.Application/Reports/ItemSalesDetail/ItemSalesDetail.cs` (lines 1-93)
@@ -342,6 +360,8 @@ public sealed record SummaryRow(
     int TotalBills, int TotalItems, decimal TotalQuantity,
     decimal TotalRevenue, decimal TotalDiscount, decimal TotalPaid);
 ```
+
+**Summary is over the whole filtered set, not the current page** — invoice totals and line totals (`TotalItems`, `TotalQuantity`) are aggregated in SQL before `Skip/Take`.
 
 **Note**: `Modifiers` field is `null` in current implementation (line 80) — modifier details are a v2 feature.
 
@@ -424,7 +444,7 @@ public sealed record Response(
     decimal CurrentStock, decimal PercentUsed);
 ```
 
-**Note**: This is a server-side computation that combines sold quantity + BOM recipe. It does NOT read actual stock consumption records (StockMovement) — it **projects** what *should* have been consumed based on sales. Actual consumption tracking via StockMovement is a v2 enhancement (`StockAlertReport` reads `ItemStock` which IS updated by StockMovementService).
+**Data source (updated)**: reads **actual** consumption from the `StockMovement` ledger — sums `−QtyInBase` of `MovementType = DEDUCT` rows within `[from, to]`, grouped by `ItemId`. `QtyInBase` is already converted to the material's base UoM and covers both recipe-material deductions and direct-stockable-item deductions. `PercentUsed = consumed / (currentStock + consumed) × 100`. Replaces the old theoretical `sold quantity × BOM quantity` estimate (which ignored UoM conversion, missed direct-stockable items, and used close-time instead of cook-time). Stock is restaurant-wide, so **no `counterId` filter** (the endpoint no longer accepts it).
 
 ---
 
@@ -448,10 +468,10 @@ public sealed record Query(string? Search, bool? LowStock) : IQuery<IReadOnlyLis
 1. Query all `Items.Where(IsStockable && IsActive)` (lines 22-23)
 2. Optional `Search` filter on `Code` or `Name` (case-insensitive `Contains`) (lines 24-28)
 3. Load `ItemStocks` for matching items into dictionary (lines 38-42)
-4. For each item, compute status: (lines 47-51)
-   - `NEGATIVE` if `CurrentQty <= 0` AND threshold is set
-   - `LOW` if `CurrentQty <= LowStockThreshold`
-   - `OK` otherwise (including items with no threshold)
+4. For each item, compute status:
+   - `NEGATIVE` if `CurrentQty <= 0` — **always**, even when no threshold is configured (out-of-stock is an alert regardless; fixed — previously null-threshold items wrongly stayed `OK`)
+   - `LOW` if a threshold is set AND `CurrentQty <= LowStockThreshold`
+   - `OK` otherwise
 5. If `LowStock == true`, filter to only `LOW` or `NEGATIVE` rows (lines 57-58)
 
 #### Response
@@ -491,7 +511,7 @@ public interface IReportExportService
 
 - **File**: `Rpom.Infrastructure/Export/SyncfusionReportExportService.cs` (lines 1-100)
 - **Packages**: `Syncfusion.Pdf.Net.Core` + `Syncfusion.XlsIO.Net.Core` — `Infrastructure.csproj:43-44`
-- **Registered as**: `services.AddScoped<IReportExportService, SyncfusionReportExportService>()` — `DependencyInjection.cs:116`
+- **Registered as**: `services.AddScoped<IReportExportService, SyncfusionReportExportService>()` — `Rpom.Infrastructure/DependencyInjection.cs:170`
 
 **PDF generation** (lines 11-42):
 - Creates `PdfDocument`, renders title (Helvetica 16pt) + timestamp (9pt) + data table
@@ -572,8 +592,8 @@ public interface IReportExportService
 - `PaymentMethod.Code` is either "CASH" or "QR" (2 payment methods)
 
 **OrderItem** — `Rpom.Domain/Sales/OrderItem.cs` (lines 1-122)
-- Used by Revenue Report for cancelled items count + refund amount
-- `Status == OrderItemStatus.Cancelled`, `LineTotal` for refund amount
+- Used by Revenue Report only for cancellation stats — `CancelledItemCount` (count of `Status == OrderItemStatus.Cancelled` rows) and `CancellationRate` (cancelled `Quantity` ÷ (sold + cancelled `Quantity`))
+- **Not** a refund source. Refund amount = `Σ TicketInvoice.RefundAmount` (see §3.1). `PaymentMethod.Code` is read via an explicit `Join`, never lazy-loaded (lazy proxies are off)
 
 **ItemStock** — `Rpom.Domain/Inventory/ItemStock.cs` (lines 1-31)
 - 1:0..1 with Item (only for `IsStockable=true` items)
@@ -624,7 +644,7 @@ public interface IReportExportService
 | Current usage | Syncfusion already used in FE (EJ2 React components: Tab, Grid, Chart, DatePicker, DropDown) | Would introduce new dependency |
 | Reason | **Reuse**: FE already uses Syncfusion EJ2 widgets (`@syncfusion/ej2-react-*`). Adding Syncfusion for BE export keeps the vendor consistent across the stack. License cost is sunk. | Minimal savings |
 
-**Decision**: Use Syncfusion for BE export because the FE already depends on it. Adding a second vendor (e.g. ClosedXML) for Excel generation would increase dependency surface without benefit. See `DependencyInjection.cs:116` for registration and `Infrastructure.csproj:43-44` for package references.
+**Decision**: Use Syncfusion for BE export because the FE already depends on it. Adding a second vendor (e.g. ClosedXML) for Excel generation would increase dependency surface without benefit. See `Rpom.Infrastructure/DependencyInjection.cs:170` for registration and `Infrastructure.csproj:43-44` for package references.
 
 ### 6.4 Why reflection-based export (not per-report converters)
 
@@ -639,14 +659,9 @@ This is acceptable for capstone scope; a production v2 would implement per-repor
 
 `StockAlertReport` queries real-time inventory snapshots (`ItemStock.CurrentQty`) rather than historical data. It is used for immediate operational alerts ("what needs restocking now"), not period-over-period analysis. Hence no `ReportFilter` and no date range — `StockAlertReport.cs:10-11`.
 
-### 6.6 Why Ingredient Consumption reads BOM, not StockMovement
+### 6.6 Ingredient Consumption reads the StockMovement ledger
 
-The current implementation computes theoretical consumption: `sold quantity × recipe quantity`. It does NOT read actual stock deductions from `StockMovement` ledger. This is because:
-- StockMovement records actual outbound transactions (stock-taking, write-off, returns) alongside consumption
-- Actual consumption tracking is only meaningful when stock-taking is also digitized
-- The BOM-based projection is sufficient for ingredient planning and wastage estimation
-
-The file note at `IngredientConsumption.cs` does not mention this limitation explicitly, but the code path clearly only reads `BomLine` and `ItemStock`, never `StockMovement`.
+Ingredient Consumption reports **actual** consumption from the `StockMovement` ledger (`MovementType = DEDUCT` rows), not a BOM-based projection. `StockMovementService` writes these DEDUCT rows at cook time with `QtyInBase` already converted to the material's base UoM, so summing `−QtyInBase` over the period gives real usage — including direct-stockable items sold without a recipe, which the old BOM projection missed. The earlier theoretical approach (`sold quantity × recipe quantity`) is retired.
 
 ---
 

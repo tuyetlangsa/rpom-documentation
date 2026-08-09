@@ -653,3 +653,11 @@ Upsert nhận full snapshot, BE diff inserted/updated/deleted, chỉ bump versio
 `AddCartItem` stores `UnitPrice = basePrice` (pre-VAT, pre-SC). `PricingCalculator` không biết `IsVatIncluded` — nó luôn nhận `UnitPrice` pre-VAT.
 
 Test: Trà đá 5,000đ incl 10% VAT → basePrice ≈ 4,545đ → LineTotal = 5,000đ.
+
+---
+
+## Appendix: Pricing Engine Deep Dive
+
+For a comprehensive explanation of the full pricing pipeline (8-step computation, 14 rounding keys, discount derivation, service charge rules, VAT calculation, RoundingAdjustment), see:
+
+→ `Rpom-backend/docs/RPOM_Pricing_Engine_Explained.md` (675 lines, source-verified with file:line references)

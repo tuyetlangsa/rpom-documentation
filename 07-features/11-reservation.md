@@ -646,3 +646,11 @@ Source: create/seat/cancel handler `BumpAsync` calls.
 - **WebSocket for hold state changes** — polling only
 
 Source: design spec §8.
+
+---
+
+## 17. Frontend Implementation Guide
+
+Detailed frontend integration guide for the reservation feature (API calls, screen flow, component architecture):
+
+→ See `Rpom-backend/docs/RPOM_Reservation_Frontend_Guide.md`

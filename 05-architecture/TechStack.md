@@ -6,7 +6,7 @@
 
 | Dịch vụ | Mục đích |
 |---------|----------|
-| **Anthropic Claude** (`Anthropic.SDK` 5.4.2) | AI Operations Assistant — conversational AI, tool-using agent |
+| **Azure OpenAI** (`Azure.AI.OpenAI`) | AI Operations Assistant — conversational AI, tool-using agent |
 | **pgvector** (Postgres extension) + `Pgvector.EntityFrameworkCore` | Vector store cho RAG — index tài liệu business |
 | **Syncfusion** (`Pdf.Net.Core`, `XlsIO.Net.Core` 29.x; `ej2-react-grids` trên ERP) | UI components (ERP Web) + export PDF/Excel |
 | **Seq** (`Serilog.Sinks.Seq`) | Centralized log viewer |

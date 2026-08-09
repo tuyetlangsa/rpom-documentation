@@ -1,5 +1,9 @@
 # Feature: Configuration & Sync
 
+- **Version:** 1.1
+- **Last updated:** 2026-07-29
+- **Status:** Backend DONE (full CRUD + bump rules + seeder). Domain Version Sync DONE (6 scopes, polling). **Config UI (NextERP `WinConfig`)** NOT BUILT — subsystem registered with `win: null`; admin changes ConfigValues via API directly or future ERP window. `UpdateConfigValue` does not bump CONFIG scope (known gap). Staff Scheduling config: DONE (entities + tables migrated 2026-07-20).
+
 ## 1. Overview
 
 The Configuration & Sync feature provides two capabilities:
@@ -274,7 +278,26 @@ Six closed scopes in v1:
   7. Calls `SaveChangesAsync`
   8. Returns updated response
 
-### 5.2 RoundingConfig Endpoint
+#### PATCH `api/configs` — batch update
+
+- **File**: `src/Rpom.Api/Endpoints/System/Configurations/BatchUpdateConfigValuesEndpoint.cs:14`
+- **Authorization**: `Permissions.ConfigManage`
+- **Handler**: `BatchUpdateConfigValues`
+- **Why it exists**: the ERP config window saves a whole accordion group at once. Doing that through the single-key `PUT` would fire one request per field and could leave the group half-applied if one failed.
+
+### 5.2 RoundingConfig Endpoints
+
+#### GET `api/rounding-configs`
+
+- **File**: `src/Rpom.Api/Endpoints/System/RoundingConfig/GetRoundingConfigsEndpoint.cs`
+- **Authorization**: `Permissions.ConfigView`
+- **Handler**: `GetRoundingConfigs` — lists every rounding key with its current precision, so the config UI can render the table without hardcoding the 14 keys.
+
+#### PATCH `api/rounding-configs` — batch update
+
+- **File**: `src/Rpom.Api/Endpoints/System/RoundingConfig/BatchUpdateRoundingConfigsEndpoint.cs:14`
+- **Authorization**: `Permissions.UpdateRoundingConfig`
+- **Handler**: `BatchUpdateRoundingConfigs` — same rationale as the config batch: rounding keys are edited as a set. Like the single-key update it must invalidate the rounding cache and bump `CONFIG`.
 
 #### PUT `api/rounding-configs/{keyCode}`
 
@@ -459,7 +482,12 @@ All known codes, grouped by domain:
 - `printer.copies_default` — default print copies (1)
 
 ### Printing (BOOL)
-- `print.auto_close_after_payment` — auto-create KET_THUC + close after full payment (false)
+- `print.auto_print_on_close` — CloseTicket also enqueues the KET_THUC print job (true). Renamed 2026-08-07
+  from `print.auto_close_after_payment` — the old name was wrong; it gates the print, not a close (nothing
+  ever closed a ticket via this flag). The retired row survives as an orphan on existing databases; see
+  `07-features/12-printing-devices.md` §6.2.2 for the migration note.
+- `pos.auto_close_on_full_payment` — POS closes the ticket automatically once fully paid; read by the FE via
+  `GET /api/cashier/pos-settings`, not by the backend (false)
 
 ### Table Operation Lock (NUMBER)
 - `table.lock_ttl_seconds` — table lock TTL after last heartbeat (60)
@@ -502,7 +530,7 @@ All known codes, grouped by domain:
 ### Email / SMTP (NUMBER)
 - `email.smtp_port` — SMTP port (587)
 
-### Staff Scheduling (NUMBER) — ⚠️ WIP: entities + config seeded, DB tables not yet migrated (design-history only, see `06-design-history/specs/2026-07-13-staff-scheduling-design.md`)
+### Staff Scheduling (NUMBER) — ✅ DONE: entities + config seeded, DB tables migrated (2026-07-20), full scheduling subsystem operational (see `06-design-history/specs/2026-07-13-staff-scheduling-design.md`)
 - `schedule.max_shifts_per_day` — max shifts per employee per day, C1 (1)
 - `schedule.max_hours_per_week` — weekly hours cap per employee, hard constraint C2 (48)
 - `schedule.max_consecutive_work_days` — max consecutive working days, C3 (6)
@@ -512,7 +540,7 @@ All known codes, grouped by domain:
 - `schedule.swap_request_lead_time_hours` — swap must be raised ≥ this many hours before the earliest shift (24)
 - `schedule.swap_escalation_lead_time_hours` — escalation scan window (hours) before the earliest shift (24)
 
-### Staff Scheduling (TEXT) — ⚠️ WIP (see above)
+### Staff Scheduling (TEXT) — ✅ DONE (see above)
 - `schedule.auto_generate_run_at` — when the job drafts next week: `DOW HH:mm` (`MON 00:00`)
 - `schedule.auto_publish_deadline` — auto-publish deadline for next-week draft: `DOW HH:mm` (`SAT 18:00`)
 

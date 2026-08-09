@@ -7,9 +7,39 @@
 **Document type:** Requirements artefact — feeds into Use Case Diagrams and implementation backlog
 **Document version:** v2 — reconciled against source code
 
-> **Reconciled 2026-07-04** against Application handlers + API endpoints. Source code is the truth.
+> **Reconciled 2026-08-06** against Application handlers + API endpoints. Source code is the truth.
 >
-> **Breaking change from v1:** Scheduling (Schedule, ScheduleAssignment, ShiftSwapRequest, WorkPosition, ShiftPreference, ScheduleTemplate, auto-draft algorithm) is **NOT implemented** — no domain entities, no handlers, no endpoints exist. This doc reflects only what is in code.
+> ⚠️ **The 2026-07-04 revision of this doc claimed scheduling was NOT implemented. That is no longer true** — the module was built after that reconciliation and the statement was left behind. Everything below that assumes "no scheduling exists" is stale and is being rewritten.
+>
+> **What exists in code today** (verified 2026-08-06):
+>
+> | Entity | Path |
+> |---|---|
+> | `Schedule` | `src/Rpom.Domain/Scheduling/Schedule.cs` |
+> | `ScheduleAssignment` | `src/Rpom.Domain/Scheduling/ScheduleAssignment.cs` |
+> | `ShiftSwapRequest` | `src/Rpom.Domain/Scheduling/ShiftSwapRequest.cs` |
+> | `ScheduleTemplate` | `src/Rpom.Domain/Scheduling/ScheduleTemplate.cs` |
+>
+> Endpoints live under `api/schedules/*`, `api/schedule-templates/*` and `api/swap-requests/*`:
+>
+> ```
+> GET    api/schedules            GET  api/schedules/mine
+> POST   api/schedules/generate   POST api/schedules/duplicate
+> POST   api/schedules/{id}/publish
+> POST   api/schedules/{scheduleId}/assignments
+> PUT    api/schedules/{scheduleId}/assignments/batch
+> GET    api/schedules/assignments/{assignmentId}/preview
+> GET/POST api/swap-requests      GET  api/swap-requests/mine
+> GET    api/swap-requests/candidates
+> POST   api/swap-requests/{id}/approve | /reject | /cancel
+> CRUD   api/schedule-templates
+> ```
+>
+> Handler count: Schedules 13, SwapRequests 9, Scheduling 9, ScheduleTemplates 6.
+>
+> **Still NOT implemented**: `WorkPosition` and `ShiftPreference` — no entity, no handler. The auto-draft algorithm exists as `api/schedules/generate`; verify its rules against `Schedules/GenerateSchedule` before relying on any v1 description of it.
+>
+> **This doc is a requirements/use-case doc and carries no API reference.** A `07-features/17-staff-scheduling.md` implementation doc, matching the shape of the other feature docs, does not exist yet — see Next Steps.
 
 ---
 
@@ -234,7 +264,9 @@ Pages define which FE windows a staff can access. Grouped by Module.
 
 ## 7. Open Items / TBD
 
-- [ ] **Scheduling module** (Schedule, ScheduleAssignment, WorkPosition, ShiftSwap, auto-draft) — confirmed NOT IMPLEMENTED. If required, build as separate feature phase.
+- [x] **Scheduling module** (Schedule, ScheduleAssignment, ShiftSwapRequest, ScheduleTemplate, auto-draft via `api/schedules/generate`) — **IMPLEMENTED**, see the banner at the top of this doc. The "confirmed NOT IMPLEMENTED" note here was from 2026-07-04 and was never revisited after the module shipped.
+- [ ] **Write `07-features/17-staff-scheduling.md`** — the module has ~37 handlers and no implementation doc, unlike every other feature area.
+- [ ] **`WorkPosition` / `ShiftPreference`** — still no entity or handler. Decide whether they are still in scope.
 - [ ] **StaffWorkSession** (clock-in/clock-out) — separate from CashDrawerSession (cash tracking only). Not implemented.
 - [ ] **Multi-counter assignment** for StaffAccount — currently account has RoleId but no CounterId assignment.
 

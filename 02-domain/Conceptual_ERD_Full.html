@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>RPOM — Conceptual ERD</title>
+<style>
+  body { font-family: 'Segoe UI', sans-serif; background: #f5f5f5; margin: 0; padding: 20px; }
+  h1 { text-align: center; color: #1565c0; margin-bottom: 4px; font-size: 22px; }
+  h2 { text-align: center; color: #666; font-weight: normal; font-size: 14px; margin-top: 0; }
+  .stats { text-align: center; font-size: 13px; color: #888; margin: 10px 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px auto; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 4px; background: #fff; border: 1px solid #ddd; }
+  .legend-color { width: 12px; height: 12px; border-radius: 2px; }
+  .mermaid-container { background: #fff; border-radius: 8px; padding: 20px; margin: 15px auto; overflow-x: auto; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+
+<h1>RPOM — Conceptual Entity Relationship Diagram</h1>
+<h2>Restaurant POS and Operations Management Platform | 72 Entities | 11 Domain Areas</h2>
+<div class="stats">Source: <code>docs/02-domain/Conceptual_ERD.md</code> — reconciled 2026-07-04</div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-color" style="background:#42a5f5"></div>A — Access Control (8)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#66bb6a"></div>B — Setup (4)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#fdd835"></div>C — Menu (13)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#ffa726"></div>D — Operations (15)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#ef5350"></div>E — Sales (17)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#ab47bc"></div>F — Reservation (2)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#8d6e63"></div>H — Inventory (4)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#26c6da"></div>I — AI (5)</div>
+  <div class="legend-item"><div class="legend-color" style="background:#78909c"></div>J + Audit (4)</div>
+</div>
+
+<div class="mermaid-container">
+<pre class="mermaid">
+erDiagram
+
+    PermissionGroup {
+        int Id PK
+        string Code
+        string Name
+    }
+    Permission {
+        int Id PK
+        string Code
+        string Name
+        int PermissionGroupId FK
+    }
+    Role {
+        int Id PK
+        string Code
+        string Name
+        boolean IsSystemRole
+    }
+    StaffAccount {
+        int Id PK
+        string Username
+        string FullName
+        string Phone
+        int RoleId FK
+        boolean IsActive
+        boolean IsLocked
+    }
+    StaffAccountPermission {
+        int StaffAccountId PK
+        int PermissionId PK
+    }
+    Module {
+        int Id PK
+        string Code
+        string Name
+    }
+    Page {
+        int Id PK
+        string Code
+        string Name
+        int ModuleId FK
+    }
+    StaffAccountPageAccess {
+        int StaffAccountId PK
+        int PageId PK
+    }
+
+    Counter {
+        int Id PK
+        string Name
+        boolean IsActive
+    }
+    Area {
+        int Id PK
+        int CounterId FK
+        string Name
+        decimal ServiceChargePercent
+    }
+    Table {
+        int Id PK
+        int AreaId FK
+        string Code
+        int SeatCount
+        string Status
+    }
+    TableLock {
+        int TableId PK
+        int StaffAccountId FK
+        string ExpiresAt
+    }
+
+    Category {
+        int Id PK
+        string Name
+        int ParentCategoryId
+        boolean IsActive
+    }
+    Item {
+        int Id PK
+        string Code
+        string Name
+        int BaseUomId FK
+        int KitchenStationId
+        boolean IsStockable
+        boolean HasRecipe
+    }
+    ItemCategory {
+        int ItemId PK
+        int CategoryId PK
+        boolean IsMain
+    }
+    ChoiceCategory {
+        int Id PK
+        string Name
+        int MinChoice
+        int MaxChoice
+    }
+    Modifier {
+        int ChoiceCategoryId PK
+        int ItemId PK
+        decimal ExtraPrice
+    }
+    PriceTable {
+        int Id PK
+        string Name
+        string BeginDate
+        string EndDate
+    }
+    PriceVariant {
+        int Id PK
+        int PriceTableId FK
+        string Name
+    }
+    PriceEntry {
+        int PriceVariantId PK
+        int ItemId PK
+        decimal Price
+    }
+    PriceVariantArea {
+        int PriceVariantId PK
+        int AreaId PK
+    }
+    SetMenu {
+        int ItemId PK
+        string Description
+    }
+    SetMenuDetail {
+        int Id PK
+        int SetMenuItemId FK
+        int ChildItemId
+        int ChoiceCategoryId
+        string DetailType
+    }
+    UoM {
+        int Id PK
+        string Code
+        string Name
+    }
+    AreaMenuCategory {
+        int AreaId PK
+        int CategoryId PK
+    }
+
+    Shift {
+        int Id PK
+        string Name
+        string BeginTime
+        string EndTime
+    }
+    KitchenStation {
+        int Id PK
+        string Name
+        boolean IsActive
+    }
+    Printer {
+        int Id PK
+        string Name
+        string Type
+        int KitchenStationId FK
+        int CounterId FK
+    }
+    DiscountPolicy {
+        int Id PK
+        string Name
+        string PolicyType
+    }
+    DiscountPolicyCondition {
+        int Id PK
+        int DiscountPolicyId FK
+        decimal DiscountPercent
+    }
+    PrintConfig {
+        int Id PK
+        string Name
+        int PrintTemplateId FK
+    }
+    PrintTemplate {
+        int Id PK
+        string Name
+    }
+    PrintJob {
+        int Id PK
+        int PrintConfigId FK
+        string Status
+    }
+    PosTerminal {
+        int Id PK
+        string Name
+        int CounterId FK
+    }
+    CustomerDisplay {
+        int Id PK
+        string Name
+        int CounterId FK
+    }
+    StaffNotification {
+        int Id PK
+        int RecipientStaffId FK
+        string Title
+        string Type
+    }
+    NotificationReadState {
+        int Id PK
+        int NotificationId FK
+        int StaffAccountId FK
+    }
+    ItemAreaLock {
+        int ItemId PK
+        int AreaId PK
+        boolean IsLocked
+    }
+    IngredientLock {
+        int ItemId PK
+        int LockedByStaffId FK
+        string Note
+    }
+    KitchenOrderPin {
+        int KitchenStationId PK
+        int OrderId PK
+        int PinnedByStaffId FK
+    }
+
+    Ticket {
+        int Id PK
+        int TableId FK
+        int CounterId FK
+        int AreaId FK
+        int ShiftId FK
+        int CashDrawerSessionId FK
+        int ReservationId
+        int Version
+        string Status
+        decimal TotalAmount
+    }
+    Order {
+        int Id PK
+        int TicketId FK
+        string Status
+        int SequenceNo
+    }
+    CartItem {
+        int Id PK
+        int OrderId FK
+        int ItemId FK
+        int Quantity
+        decimal UnitPrice
+    }
+    CartItemDetail {
+        int Id PK
+        int CartItemId FK
+        int ChildItemId FK
+        string ComponentType
+    }
+    OrderItem {
+        int Id PK
+        int OrderId FK
+        int ItemId FK
+        int KitchenStationId
+        int OriginalOrderItemId
+        int Quantity
+        string Status
+    }
+    OrderItemDetail {
+        int Id PK
+        int OrderItemId FK
+        int ChildItemId FK
+        decimal ExtraPrice
+    }
+    TicketItemSum {
+        int Id PK
+        int TicketId FK
+        int ItemId FK
+        int TotalQuantity
+        decimal TotalAmount
+    }
+    TicketPaymentDetail {
+        int Id PK
+        int TicketId FK
+        int PaymentMethodId FK
+        decimal Amount
+        string Status
+    }
+    EInvoice {
+        int TicketId PK
+        string BuyerName
+        string BuyerTaxCode
+        string InvoiceNo
+    }
+    TicketInvoice {
+        int Id PK
+        int TicketId FK
+        string InvoiceNo
+    }
+    TicketInvoiceLine {
+        int Id PK
+        int TicketInvoiceId FK
+        int ItemId FK
+        decimal Amount
+    }
+    PaymentTransaction {
+        int Id PK
+        int TicketPaymentDetailId FK
+        string Gateway
+        string Status
+    }
+    PaymentMethod {
+        int Id PK
+        string Code
+        string Name
+    }
+    CancellationReason {
+        int Id PK
+        string Name
+    }
+    Denomination {
+        int Id PK
+        decimal Value
+        string CurrencyCode
+    }
+    CashDrawerSession {
+        int Id PK
+        int CounterId FK
+        int StaffAccountId FK
+        int ShiftId FK
+        string Status
+        decimal OpeningAmount
+        decimal ClosingAmount
+    }
+    CashDrawerCashCount {
+        int Id PK
+        int CashDrawerSessionId FK
+        int DenominationId FK
+        string Phase
+        int Count
+    }
+
+    Reservation {
+        int Id PK
+        int CounterId FK
+        int CreatedByStaffId FK
+        string GuestName
+        string GuestPhone
+        int GuestCount
+        string Status
+    }
+    ReservationTable {
+        int ReservationId PK
+        int TableId PK
+    }
+
+    ItemUomConversion {
+        int Id PK
+        int ItemId FK
+        int AltUomId FK
+        decimal Factor
+    }
+    BomLine {
+        int Id PK
+        int SellableItemId FK
+        int MaterialItemId FK
+        decimal Quantity
+    }
+    ItemStock {
+        int ItemId PK
+        decimal CurrentQuantity
+        decimal LowStockThreshold
+    }
+    StockMovement {
+        int Id PK
+        int ItemId FK
+        int CreatedByStaffId FK
+        string MovementType
+        decimal Quantity
+    }
+
+    AiConversation {
+        int Id PK
+        int OwnerStaffId FK
+        string Status
+        int MessageCount
+    }
+    AiMessage {
+        int Id PK
+        int ConversationId FK
+        string Role
+        string Content
+    }
+    AiToolCallLog {
+        int Id PK
+        int MessageId FK
+        string ToolName
+        string Status
+    }
+    AiNotification {
+        int Id PK
+        int RecipientStaffId FK
+        string Type
+        string Status
+    }
+    RagDocumentChunk {
+        int Id PK
+        string SourceType
+        string ChunkText
+    }
+
+    ConfigValue {
+        int Id PK
+        string Key
+        string Value
+    }
+    RoundingConfig {
+        int Id PK
+        string RoundingMode
+        int DecimalPlaces
+    }
+    AuditLog {
+        int Id PK
+        string EntityType
+        int EntityId
+        string Action
+        int ActorStaffAccountId
+        string ActorFullName
+    }
+    DomainVersion {
+        int Id PK
+        string Scope
+        int Version
+    }
+
+    PermissionGroup ||--o{ Permission : "groups"
+    Role ||--o{ StaffAccount : "assigned"
+    StaffAccount }o--o{ Permission : "grants via SAP"
+    StaffAccount ||--o{ StaffAccountPermission : ""
+    Permission ||--o{ StaffAccountPermission : ""
+    Module ||--o{ Page : "contains"
+    StaffAccount }o--o{ Page : "accesses via SAPA"
+    StaffAccount ||--o{ StaffAccountPageAccess : ""
+    Page ||--o{ StaffAccountPageAccess : ""
+
+    Counter ||--o{ Area : "has"
+    Area ||--o{ Table : "has"
+    Table |o--o| TableLock : "locked by"
+    StaffAccount ||--o{ TableLock : "locks"
+
+    Item }o--o{ Category : "categorized via IC"
+    Item ||--o{ ItemCategory : ""
+    Category ||--o{ ItemCategory : ""
+    ChoiceCategory }o--o{ Item : "modifier via M"
+    ChoiceCategory ||--o{ Modifier : ""
+    Item ||--o{ Modifier : ""
+    PriceTable ||--o{ PriceVariant : "owns"
+    PriceVariant }o--o{ Item : "priced via PE"
+    PriceVariant ||--o{ PriceEntry : ""
+    Item ||--o{ PriceEntry : ""
+    PriceVariant }o--o{ Area : "applies via PVA"
+    PriceVariant ||--o{ PriceVariantArea : ""
+    Area ||--o{ PriceVariantArea : ""
+    Item |o--o| SetMenu : "is SET_MENU"
+    SetMenu ||--o{ SetMenuDetail : "has"
+    Item ||--o{ SetMenuDetail : "component"
+    ChoiceCategory ||--o{ SetMenuDetail : "attaches"
+    UoM ||--o{ Item : "base unit"
+    Area }o--o{ Category : "menu shows via AMC"
+    Area ||--o{ AreaMenuCategory : ""
+    Category ||--o{ AreaMenuCategory : ""
+
+    KitchenStation ||--o{ Printer : "assigned"
+    Counter ||--o{ Printer : "cashier"
+    Item ||--o| KitchenStation : "routes to"
+    DiscountPolicy ||--o{ DiscountPolicyCondition : "tiers"
+    PrintTemplate ||--o{ PrintConfig : "used by"
+    PrintConfig ||--o{ PrintJob : "produces"
+    Counter ||--o{ PosTerminal : ""
+    Counter ||--o{ CustomerDisplay : ""
+    StaffAccount ||--o{ StaffNotification : "receives"
+    StaffNotification ||--o{ NotificationReadState : ""
+    StaffAccount ||--o{ NotificationReadState : ""
+    Item ||--o{ ItemAreaLock : "locked per area"
+    Area ||--o{ ItemAreaLock : ""
+    Item |o--o| IngredientLock : "stock-out"
+    StaffAccount ||--o| IngredientLock : "locks"
+    KitchenStation ||--o{ KitchenOrderPin : ""
+    StaffAccount ||--o{ KitchenOrderPin : "pins"
+
+    Ticket ||--o{ Order : "has orders"
+    Order ||--o{ CartItem : "draft"
+    Order ||--o{ OrderItem : "sent"
+    CartItem ||--o{ CartItemDetail : "picks"
+    OrderItem ||--o{ OrderItemDetail : "picks"
+    Item ||--o{ CartItem : "ref"
+    Item ||--o{ OrderItem : "ref"
+    KitchenStation ||--o{ OrderItem : "routed"
+    Ticket ||--o{ TicketItemSum : "aggregated"
+    Item ||--o{ TicketItemSum : ""
+    Ticket ||--o{ TicketPaymentDetail : "pays"
+    PaymentMethod ||--o{ TicketPaymentDetail : ""
+    Ticket |o--o| EInvoice : "VAT invoice"
+    Ticket ||--o{ TicketInvoice : ""
+    TicketInvoice ||--o{ TicketInvoiceLine : ""
+    Item ||--o{ TicketInvoiceLine : ""
+    TicketPaymentDetail ||--o{ PaymentTransaction : "log"
+    CancellationReason ||--o{ CartItem : "reason"
+    Table ||--o{ Ticket : "on table"
+    Counter ||--o{ Ticket : "at counter"
+    Area ||--o{ Ticket : "in area"
+    Shift ||--o{ Ticket : ""
+    CashDrawerSession ||--o{ Ticket : "drawer"
+    Counter ||--o{ CashDrawerSession : ""
+    StaffAccount ||--o{ CashDrawerSession : "opens"
+    Shift ||--o{ CashDrawerSession : ""
+    CashDrawerSession ||--o{ CashDrawerCashCount : "counts"
+    Denomination ||--o{ CashDrawerCashCount : ""
+
+    Reservation ||--o{ ReservationTable : "books"
+    Table ||--o{ ReservationTable : ""
+    StaffAccount ||--o{ Reservation : "creates"
+    Counter ||--o{ Reservation : ""
+    Reservation |o--o| Ticket : "links when arrived"
+
+    Item ||--o{ ItemUomConversion : "alt units"
+    UoM ||--o{ ItemUomConversion : ""
+    Item ||--o{ BomLine : "sellable"
+    Item ||--o{ BomLine : "material"
+    Item |o--o| ItemStock : "stockable"
+    ItemStock ||--o{ StockMovement : "logged"
+    StaffAccount ||--o{ StockMovement : "creates"
+
+    StaffAccount ||--o{ AiConversation : "owns"
+    AiConversation ||--o{ AiMessage : "contains"
+    AiMessage ||--o{ AiToolCallLog : "traces"
+    StaffAccount ||--o{ AiNotification : "receives"
+</pre>
+</div>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'default',
+    er: { useMaxWidth: false },
+    themeVariables: { fontSize: '13px' }
+  });
+</script>
+
+</body>
+</html>
