@@ -288,7 +288,7 @@ Mọi event bên dưới đều bump `MENU` (không phụ thuộc id):
 
 | # | Event | Source handler |
 |---|---|---|
-| 1 | Role CREATE / UPDATE / DELETE | `*Role` — **chưa implement** (chỉ có `ListRoles` query) |
+| 1 | Role CREATE / UPDATE / DELETE | `CreateRole`, `UpdateRole`, `DeleteRole` — **implemented** |
 | 2 | StaffAccount CREATE | `CreateStaffAccount` |
 | 3 | StaffAccount UPDATE (FullName/RoleCode/IsActive/IsLocked) | `UpdateStaffAccount` |
 | 4 | StaffAccount DELETE | `DeleteStaffAccount` — **chưa implement** |

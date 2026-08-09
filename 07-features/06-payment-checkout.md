@@ -1,6 +1,6 @@
 # 06 — Payment & Checkout
 
-> **Source-code verified 2026-07-05.** Every claim traces to a specific file:line.
+> **Source-code verified 2026-08-09.** Every claim traces to a specific file:line.
 
 ## 1. Overview
 
@@ -220,7 +220,7 @@ Lookup table seeded at system setup. v1 supports CASH and QR only.
 
 ### 2.6 EInvoice
 
-e-Invoice (Hoa don dien tu) request. 1:1 specialization of Ticket — PK = FK = TicketId. Existence of a row marks the Ticket as having a VAT invoice request. **v1: data captured only; VNPT/MISA/Viettel integration out of scope.**
+e-Invoice (Hoa don dien tu) request. 1:1 specialization of Ticket — PK = FK = TicketId. Existence of a row marks the Ticket as having a VAT invoice request. Buyer info is copied from Ticket's `BuyerXxx` fields at close time; a background worker publishes to the MInvoice provider after a grace window.
 
 | Field | Type | Notes | Source |
 |---|---|---|---|
@@ -232,6 +232,22 @@ e-Invoice (Hoa don dien tu) request. 1:1 specialization of Ticket — PK = FK = 
 | `IssuedAt` | `DateTime?` | NULL while pending | `EInvoice.cs:24` |
 | `ExternalInvoiceNumber` | `string?` | Assigned by provider (future), NULL in v1 | `EInvoice.cs:27` |
 | `Notes` | `string?` | — | `EInvoice.cs:29` |
+| `CreatedAt` | `DateTime` | Audit timestamp | `EInvoice.cs` (inherited) |
+| `UpdatedAt` | `DateTime` | Poll cursor | `EInvoice.cs` (inherited) |
+| `Status` | `string` | PENDING \| PUBLISHING \| PUBLISHED \| FAILED \| CANCELLED. See `EInvoiceStatus.cs` | `EInvoice.cs:32` |
+| `BuyerType` | `string` | INDIVIDUAL \| COMPANY. Default INDIVIDUAL | `EInvoice.cs:33` |
+| `PhoneNumber` | `string?` | Buyer phone (máy tính tiền) | `EInvoice.cs:35` |
+| `Cccd` | `string?` | Buyer identity card (CCCD/CMND) | `EInvoice.cs:36` |
+| `ScheduledPublishAt` | `DateTime?` | = ClosedAt + publish_delay_minutes. Worker publishes when now >= this | `EInvoice.cs:38` |
+| `Mcqt` | `string?` | Mã cơ quan thuế (23 chars), assigned by provider | `EInvoice.cs:40` |
+| `LookupCode` | `string?` | Số bảo mật / mã tra cứu, assigned by provider | `EInvoice.cs:41` |
+| `InvoiceGuid` | `string?` | hoadon68_id from provider | `EInvoice.cs:42` |
+| `InvoiceSeries` | `string?` | Ký hiệu snapshot | `EInvoice.cs:43` |
+| `InvoiceNumber` | `int?` | Số hóa đơn (shdon) | `EInvoice.cs:44` |
+| `RetryCount` | `int` | Number of publish attempts | `EInvoice.cs:46` |
+| `LastError` | `string?` | Last error message from provider | `EInvoice.cs:47` |
+| `PublishedAt` | `DateTime?` | When successfully published | `EInvoice.cs:48` |
+| `Version` | `int` | Optimistic concurrency (worker vs manual button). EF IsConcurrencyToken | `EInvoice.cs:50` |
 
 ### 2.7 Ticket (payment-related fields)
 
@@ -250,8 +266,22 @@ e-Invoice (Hoa don dien tu) request. 1:1 specialization of Ticket — PK = FK = 
 | `RoundingAdjustment` | `decimal` | Rounding error: TotalAmount - (Subtotal - Discount + SC + VAT) | `Ticket.cs:106` |
 | `PaidAmount` | `decimal` | Σ TicketPaymentDetail.Amount for SUCCESS rows | `Ticket.cs:109` |
 | `RefundAmount` | `decimal` | MAX(0, PaidAmount - TotalAmount) — **still owed back** to the customer, not "already refunded". Returns to 0 once the refund is settled. Derived, never assigned per transaction | `Ticket.cs:112` |
-| `ChangeAmount` | `decimal` | **Total** cash handed back over the ticket's life = \|Σ negative SUCCESS payment rows\| — change **and** refunds combined. Derived | `Ticket.cs:121` |
+| `ChangeAmount` | `decimal` | **Total** cash handed back over the ticket's life = |Σ negative SUCCESS payment rows| — change **and** refunds combined. Derived | `Ticket.cs:121` |
 | `Version` | `int` | Optimistic concurrency | `Ticket.cs:138` |
+
+### 2.7A Ticket Buyer Info (TicketBuyerInfo)
+
+Buyer information stored directly on the Ticket entity. Set via `UpdateTicketBuyer` endpoint before close. At `CloseTicket` time, these fields are copied to the `EInvoice` snapshot. Only editable while the ticket is OPEN.
+
+| Field | Type | Notes | Source |
+|---|---|---|---|
+| `BuyerCustomerName` | `string?` | Buyer name (individual) or company name. NULL = not set | `Ticket.cs` |
+| `BuyerTaxCode` | `string?` | Tax code (MST). NULL = INDIVIDUAL, NOT NULL = COMPANY | `Ticket.cs` |
+| `BuyerAddress` | `string?` | Company address (only when BuyerType = COMPANY) | `Ticket.cs` |
+| `BuyerEmail` | `string?` | Email for e-invoice delivery | `Ticket.cs` |
+| `BuyerPhoneNumber` | `string?` | Buyer phone number | `Ticket.cs` |
+| `BuyerCccd` | `string?` | Buyer CCCD/CMND (identity card) | `Ticket.cs` |
+| `BuyerType` | `string` | "INDIVIDUAL" \| "COMPANY" — derived from BuyerTaxCode. Default "INDIVIDUAL" | `Ticket.cs` |
 
 ### 2.8 DiscountPolicy
 
@@ -532,6 +562,18 @@ A background worker scans every `einvoice.poll_interval_seconds` (15s) and publi
 | `PUT` | `api/cashier/einvoice/{ticketId}/buyer` | `einvoice:update_buyer` | `UpdateEInvoiceBuyer` (only while PENDING) |
 | `POST` | `api/cashier/einvoice/{ticketId}/publish` | `einvoice:publish` | `PublishEInvoiceNow` (skip the grace window) |
 | `POST` | `api/cashier/einvoice/{ticketId}/cancel` | `einvoice:cancel` | `CancelEInvoice` |
+
+**UpdateTicketBuyer** — buyer info on the Ticket entity (pre-close, copied to EInvoice at close):
+
+| Method | Route | Permission | Handler |
+|---|---|---|---|
+| `PUT` | `api/cashier/tickets/{ticketId}/buyer` | `einvoice:update_buyer` | `UpdateTicketBuyer` |
+
+Endpoint: `PUT api/cashier/tickets/{ticketId:long}/buyer` (`UpdateTicketBuyerEndpoint.cs`)
+Handler: `Rpom.Application/Cashier/UpdateTicketBuyer/UpdateTicketBuyer.cs`
+Request: `{ customerName, taxCode?, address?, email?, phoneNumber?, cccd? }` -> `Response(long TicketId, string BuyerType)`
+
+Updates buyer fields on the Ticket entity. If `taxCode` is provided, `BuyerType` is set to `"COMPANY"`; otherwise `"INDIVIDUAL"`. Only allowed while ticket is OPEN. These fields are copied to the `EInvoice` snapshot at `CloseTicket` time. Distinct from `UpdateEInvoiceBuyer` which operates on the `EInvoice` row directly (for post-close corrections).
 
 Errors: `EInvoiceErrors.cs` (§13 lists `TicketInvoiceErrors`; `EInvoice`-specific errors live in `EInvoiceErrors.cs`).
 
@@ -1054,6 +1096,7 @@ Every handler that mutates payment or discount data calls the appropriate servic
 | ApplyDiscountPolicy handler | `Rpom-backend/src/Rpom.Application/Cashier/ApplyDiscountPolicy/ApplyDiscountPolicy.cs` |
 | RemoveDiscount handler | `Rpom-backend/src/Rpom.Application/Cashier/RemoveDiscount/RemoveDiscount.cs` |
 | AddRefundLine handler | `Rpom-backend/src/Rpom.Application/Cashier/AddRefundLine/AddRefundLine.cs` |
+| UpdateTicketBuyer handler | `Rpom-backend/src/Rpom.Application/Cashier/UpdateTicketBuyer/UpdateTicketBuyer.cs` |
 | SendOrder handler (auto-apply discount) | `Rpom-backend/src/Rpom.Application/Cashier/SendOrder/SendOrder.cs` |
 | CreateCashPayment handler | `Rpom-backend/src/Rpom.Application/Payments/CreateCashPayment/CreateCashPayment.cs` |
 | DeleteCashPayment handler | `Rpom-backend/src/Rpom.Application/Payments/DeleteCashPayment/DeleteCashPayment.cs` |

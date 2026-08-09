@@ -420,9 +420,9 @@ FE: `StockAlertTab` (`components/reports/StockAlertTab.tsx`) — tab inside WinR
 
 **File:** `src/Rpom.Application/Reports/IngredientConsumption/IngredientConsumption.cs`
 
-- Computes ingredient consumption for a date range by expanding sold items (from `TicketInvoiceLine`) through their BOM.
+- Reads actual ingredient consumption from the StockMovement ledger (`MovementType=DEDUCT`), written by `StockMovementService` at cook time.
 - Returns: ingredient item info, total consumed qty, current stock, and `PercentUsed` (consumed / consumed+current × 100).
-- Supports filtering by counter and ingredient item.
+- No counterId filter — stock/ledger are restaurant-wide (single warehouse). Optional filter by ingredient `ItemId`.
 
 ---
 
@@ -548,7 +548,7 @@ FE: `StockAlertTab` (`components/reports/StockAlertTab.tsx`) — tab inside WinR
 
 - **File:** `components/reports/IngredientTab.tsx`
 - Tab inside `WinReports` — shows ingredient usage over a date range.
-- Integrates with the standard `ReportFilterBar` (date range, counter filter).
+- Integrates with the standard `ReportFilterBar` (date range, optional ingredient item filter).
 
 ---
 

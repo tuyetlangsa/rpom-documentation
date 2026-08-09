@@ -253,7 +253,7 @@ the empty Up/Down avoids re-adding them while the regenerated snapshot brings th
 `IEInvoiceConfig.cs` + `EInvoiceConfig.cs` (reads ConfigValue), `EInvoicePublishJob.cs` + `ConfigureEInvoicePublishJob.cs` (Quartz).
 DI in `DependencyInjection.cs` (`AddEInvoicing`).
 
-**API** (`Rpom.Api/Endpoints/Cashier/EInvoicing/`): 5 endpoints (§7).
+**API** (`Rpom.Api/Endpoints/Cashier/EInvoicing/`): 8 endpoints (§7).
 
 ---
 
@@ -266,6 +266,9 @@ DI in `DependencyInjection.cs` (`AddEInvoicing`).
 | `POST api/cashier/einvoice/{ticketId}/publish` | `einvoice:publish` | Publish now (skip grace window / manual retry). |
 | `POST api/cashier/einvoice/{ticketId}/cancel` | `einvoice:cancel` | Cancel (PENDING: local; PUBLISHED: HuyHoaDon). |
 | `GET api/cashier/einvoice/{ticketId}` | `einvoice:view` | Status for FE polling. |
+| `GET api/cashier/einvoices` | `einvoice:view` | List e-invoices (filter by date/status/search, paginated). |
+| `GET api/cashier/einvoice/{ticketId}/detail` | `einvoice:view` | Full detail (header + line items) for modal. |
+| `GET api/cashier/einvoice/{ticketId}/pdf` | `einvoice:view` | Download PDF from MInvoice (only when published). |
 
 ---
 

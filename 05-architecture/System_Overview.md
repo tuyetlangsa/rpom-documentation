@@ -38,7 +38,7 @@ RPOM là một **nền tảng web** quản lý nhà hàng full-service, gồm 2 
 │    ├── Quản lý master data (menu, pricing, staff)          │
 │    ├── Quản lý vận hành (khu vực, bàn, ca, bếp)           │
 │    ├── Báo cáo & Analytics                                 │
-│    ├── AI Operations Assistant (deferred — domain entities exist)│
+│    ├── AI Operations Assistant (implemented — vertical spine 1.1)│
 │    └── Inventory (nguyên vật liệu, stock)                  │
 │                                                           │
 │  Rpom-backend (ASP.NET Core 10 Minimal API)               │
@@ -65,7 +65,7 @@ RPOM là một **nền tảng web** quản lý nhà hàng full-service, gồm 2 
 | External System | Mục đích | Giao thức |
 |---|---|---|
 | **SePay** (QR Payment Gateway) | Xử lý thanh toán QR qua webhook | REST API (webhook) |
-| **Anthropic Claude** | AI Operations Assistant (deferred — SDK imported) | REST API (SSE streaming) via Anthropic.SDK |
+| **Azure OpenAI** | AI Operations Assistant (implemented — vertical spine 1.1) | blocking JSON via Azure.AI.OpenAI |
 | **Printers** (ESC/POS) | In receipt + phiếu bếp | TCP/IP (ESC/POS protocol) |
 
 ### Giới hạn & Loại trừ
@@ -74,7 +74,7 @@ RPOM là một **nền tảng web** quản lý nhà hàng full-service, gồm 2 
 - Dine-in only — không tích hợp GrabFood/ShopeeFood
 - 1 warehouse, không batch/lot tracking, không FIFO
 - Không customer loyalty database
-- AI Operations Assistant: DEFERRED — domain entities exist (AiConversation, etc.) nhưng chưa có endpoints/UI
+- AI Operations Assistant: implemented (vertical spine 1.1) — domain entities, AgentService, Azure OpenAI chat, 9 tools, endpoints, and sidebar UI
 - Không WebSocket real-time — dùng polling domain version (xem mục Sync phiên bản)
 - Không Stored Procedures — business logic trong handler C# / EF Core
 - VND only, single-currency
@@ -97,7 +97,7 @@ C4Context
 
     System(rpom, "RPOM System", "Restaurant POS & Operations Mgmt")
     System_Ext(sepay, "SePay QR Gateway", "Webhook-based QR payment")
-    System_Ext(llm, "Anthropic Claude", "AI Operations Assistant (deferred)")
+    System_Ext(llm, "Azure OpenAI", "AI Operations Assistant (implemented)")
     System_Ext(printer, "Printers", "Kitchen / Receipt (ESC/POS)")
 
     Rel(owner, rpom, "Cấu hình master data, quản lý truy cập", "HTTPS")
@@ -109,7 +109,7 @@ C4Context
     Rel(admin, rpom, "Provision tenant, support", "HTTPS")
 
     Rel(rpom, sepay, "Tạo QR, webhook callback", "REST")
-    Rel(rpom, llm, "AI chat (deferred)", "REST (SSE)")
+    Rel(rpom, llm, "AI chat", "blocking JSON")
     Rel(rpom, printer, "In phiếu bếp + receipt", "TCP/IP")
 ```
 
@@ -130,7 +130,7 @@ Owner / Manager (NextERP):
   ├── Nguyên vật liệu + BOM + Stock Adjustment (Inventory)
   ├── Cấu hình vận hành: printers, shifts, kitchen stations, payment methods
   ├── Báo cáo (9 loại): Revenue, DetailedRevenue, Item, Category, TopSeller, Shift, IngredientConsumption, StockAlert, ItemSalesDetail
-  ├── AI Operations Assistant (deferred — domain entities exist)
+  ├── AI Operations Assistant (implemented — vertical spine 1.1)
   └── Stock Dashboard + Stock Movements
 
 Order Staff / Cashier (POS — Operations Management System FE):
@@ -166,7 +166,7 @@ C4Container
     }
 
     System_Ext(sepay, "SePay", "QR payment webhook")
-    System_Ext(llm, "Anthropic Claude", "AI API (deferred)")
+    System_Ext(llm, "Azure OpenAI", "AI API (implemented)")
     System_Ext(printer, "Printers", "ESC/POS")
 
     Rel(user, posfe, "HTTPS", "SPA delivery")
@@ -175,7 +175,7 @@ C4Container
     Rel(erp, api, "REST JSON", "API calls")
     Rel(api, db, "SQL", "EF Core, Npgsql")
     Rel(api, sepay, "REST", "Create QR codes")
-    Rel(api, llm, "REST SSE", "AI chat (deferred)")
+    Rel(api, llm, "blocking JSON", "AI chat")
     Rel(api, printer, "TCP/IP", "Print jobs via PrintJob queue")
     Rel(cron, db, "SQL", "Outbox processing")
 ```
@@ -213,8 +213,8 @@ C4Container
 ├─────────────────────────────────────────────────────────┤
 │  Domain Layer (Rpom.Domain)                              │
 │  <Aggregate>/ — entities + errors + value objects        │
-│  Access, Ai, Audit, Configuration, Inventory, Menu       │
-│  Operations, Reservation, Restaurant, Sales              │
+│  Access, Ai, Audit, Configuration, EInvoicing, Inventory, Menu  │
+│  Operations, Reservation, Restaurant, Sales, Scheduling         │
 │  Common/ — Entity, AggregateRoot, Result<T>, DomainEvent │
 ├─────────────────────────────────────────────────────────┤
 │  Infrastructure Layer (Rpom.Infrastructure)              │
@@ -285,7 +285,7 @@ Cashier và Order dùng chung component (`FloorMap`, `MenuOrderPage`, `OrderDeta
 | **Operations Config** | WinShift, WinKitchenStation, WinDiscountPolicy, WinCancellationReason, WinStaffAccount | Cấu hình vận hành, phân quyền |
 | **Inventory** | WinStock, WinStockMovement, WinUomConversion | Nguyên vật liệu, tồn kho, BOM |
 | **Reports** | Revenue, DetailedRevenue, Item, Category, TopSeller, Shift, IngredientConsumption, StockAlert, ItemSalesDetail | 9 loại báo cáo |
-| **AI Assistant** | (deferred) | Domain entities exist — endpoints và UI deferred |
+| **AI Assistant** | (implemented — vertical spine 1.1) | AgentService, Azure OpenAI, 9 tools, sidebar UI |
 
 ### 4.2 Backend Persona (Endpoint Groups)
 
@@ -309,7 +309,9 @@ Cashier và Order dùng chung component (`FloorMap`, `MenuOrderPage`, `OrderDeta
 | **Inventory** | `ItemStock`, `StockMovement`, `BomLine`, `ItemUomConversion` | Ingredients & stock |
 | **Reservation** | `Reservation`, `ReservationTable` | Table booking |
 | **Configuration** | `ConfigValue`, `RoundingConfig` | System configuration |
-| **Ai** | `AiConversation`, `AiMessage`, `AiNotification`, `AiToolCallLog`, `RagDocumentChunk` | AI operations |
+| **Ai** | `AiConversation`, `AiMessage`, `AiNotification`, `AiToolCallLog`, `LockSuggestion`, `LockSuggestionItem`, `LockSuggestionIngredient`, `RestaurantKnowledge`, `RagDocumentChunk`, `AiRestaurantContext` | AI operations & lock suggestions |
+| **Scheduling** | `Schedule`, `ScheduleAssignment`, `ScheduleTemplate`, `ScheduleTemplateLine`, `ShiftSwapRequest` | Staff scheduling & shift swaps |
+| **EInvoicing** | `EInvoice` (in Sales) | E-invoice for tickets |
 | **Audit** | `AuditLog` | Polymorphic audit |
 | **Common** | `Entity`, `AggregateRoot`, `Result<T>`, `Error`, `DomainEvent`, `DomainVersion`, `OutboxMessage` | Shared primitives |
 
@@ -460,9 +462,9 @@ sequenceDiagram
 | `ACCESS` | Quyền / page access | 60s | Đồng bộ phân quyền |
 | `CONFIG` | Cấu hình hệ thống (ConfigValue) | 60s | Đồng bộ cấu hình cho POS |
 
-### 5.3 AI Operations Assistant (DEFERRED)
+### 5.3 AI Operations Assistant (implemented — vertical spine 1.1)
 
-> **Deferred to v2.** Domain entities exist (`AiConversation`, `AiMessage`, `AiToolCallLog`, `AiNotification`, `RagDocumentChunk`) and the Anthropic.SDK package is referenced, but **no endpoints, no chat sidebar UI, and no tool-calling agent** are implemented in v1. See `Features_and_Screens.md` for status.
+> **Implemented as vertical spine 1.1.** Domain entities exist (`AiConversation`, `AiMessage`, `AiToolCallLog`, `AiNotification`, `RagDocumentChunk`), `AgentService` + `AzureChatCompletionClient` are wired up with 9 tools + `presentReport`, and the chat sidebar UI is functional. Conversation history persists to DB (`AiConversation` + `AiMessage` tables). See `AI_Operations_Assistant.md` for full spec.
 
 ### 5.4 Payment Flow — SePay Webhook
 
@@ -504,7 +506,7 @@ sequenceDiagram
 | **Validation** | FluentValidation 11 | Input validation pipeline |
 | **Background Jobs** | Quartz.NET 3 | Outbox processing, future cron jobs |
 | **Auth** | JWT (`Microsoft.AspNetCore.Authentication.JwtBearer`) + BCrypt.Net | Token-based auth, permission claims transformer |
-| **AI** | Anthropic.SDK 5.4.2 | Claude API (deferred — package only) |
+| **AI** | Azure.AI.OpenAI | Azure OpenAI chat completions (implemented — vertical spine 1.1) |
 | **Logging** | Serilog → Seq | Structured logging viewer |
 | **DI Scan** | Scrutor | Assembly-scan registration |
 | **API Docs** | Swashbuckle / OpenAPI | Swagger UI |
@@ -545,7 +547,7 @@ sequenceDiagram
 Domain entities mapped via EF Core to PostgreSQL tables. All tables use PascalCase naming without Hungarian prefix.
 
 ```
-Aggregate areas (11 areas):
+Aggregate areas (12 areas):
 
 Access Control (8 tables):        StaffAccount, Role, Permission, PermissionGroup,
                                   Module, Page, StaffAccountPermission, StaffAccountPageAccess
@@ -575,8 +577,13 @@ Inventory & Recipe (4 tables):    ItemUomConversion, BomLine, ItemStock, StockMo
 
 Configuration (2 tables):         ConfigValue, RoundingConfig
 
-AI Operations (5 tables):         AiConversation, AiMessage, AiNotification,
-                                  AiToolCallLog, RagDocumentChunk
+AI Operations (10 tables):       AiConversation, AiMessage, AiNotification,
+                                  AiToolCallLog, LockSuggestion, LockSuggestionItem,
+                                  LockSuggestionIngredient, RestaurantKnowledge,
+                                  RagDocumentChunk, AiRestaurantContext
+
+Scheduling (5 tables):           Schedule, ScheduleAssignment, ScheduleTemplate,
+                                  ScheduleTemplateLine, ShiftSwapRequest
 
 Cross-cutting (1 table):          AuditLog
 
@@ -625,7 +632,7 @@ graph TB
 
     subgraph "External Services"
         SEPAY["SePay API"]
-        CLAUDE["Anthropic Claude"]
+        CLAUDE["Azure OpenAI"]
     end
 
     POS1 -->|HTTPS| SPAPOS
@@ -637,7 +644,7 @@ graph TB
     NEXTERP -->|HTTPS| API
     API --> PG
     API -->|HTTPS| SEPAY
-    API -->|HTTPS SSE| CLAUDE
+    API -->|HTTPS blocking JSON| CLAUDE
     API -->|TCP/IP| PRN1
     API -->|TCP/IP| PRN2
     CRON --> PG

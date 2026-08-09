@@ -49,6 +49,7 @@ Central transaction entity. Each Ticket is bound to one Table at open time; can 
 | `CancellationNote` | string? | |
 | `Subtotal` | decimal(18,2) | Σ OrderItem.LineSubtotal (gross, pre-discount/SC/VAT) |
 | `DiscountPolicyId` | int? | Attached discount policy |
+| `IsDiscountManual` | bool | True once the cashier has manually applied/removed a discount policy. SendOrder auto-apply must never touch a manual ticket |
 | `DiscountPercent` | decimal(9,6) | Ticket-level discount % |
 | `DiscountAmount` | decimal(18,2) | |
 | `ServiceChargePercent` | decimal(5,2) | Snapshot from Area at open |
@@ -67,6 +68,13 @@ Central transaction entity. Each Ticket is bound to one Table at open time; can 
 | `GuestQrToken` | string(20)? | Opaque token for QR self-order. Unique when set |
 | `GuestQrGeneratedAt` | DateTime? | |
 | `Notes` | string? | |
+| `BuyerCustomerName` | string? | Buyer name (individual) or company name. NULL = not set |
+| `BuyerTaxCode` | string? | Tax code (MST). NULL = INDIVIDUAL, NOT NULL = COMPANY |
+| `BuyerAddress` | string? | Company address (only when BuyerType = COMPANY) |
+| `BuyerEmail` | string? | Email for e-invoice delivery |
+| `BuyerPhoneNumber` | string? | Buyer phone number |
+| `BuyerCccd` | string? | Buyer CCCD/CMND (identity card) |
+| `BuyerType` | string | "INDIVIDUAL" \| "COMPANY" — derived from BuyerTaxCode. Default "INDIVIDUAL" |
 | `Version` | int | Optimistic concurrency — multi-staff edit |
 | `CreatedAt` | DateTime | |
 | `UpdatedAt` | DateTime | Poll cursor |
@@ -210,6 +218,7 @@ Sent line item with kitchen lifecycle. Immutable once created from CartItem on s
 | `CancelledByStaffId` | int? | |
 | `OriginalOrderItemId` | long? | Self-ref for refund/replacement lines |
 | `Notes` | string? | |
+| `IsRushed` | bool | Cashier/Order staff flag for KDS priority display. Set via RushOrderItem endpoint |
 | `Version` | int | Optimistic concurrency |
 
 **Status machine:**
@@ -666,6 +675,16 @@ shadow row. There is no free-text note at the order-item level.
 
 File: `Rpom.Application/Cashier/AddRefundLine/AddRefundLine.cs`
 Endpoint: `POST /api/cashier/tickets/{ticketId:long}/cart-items/refund`
+
+### 4.7 RushOrderItem
+
+File: `Rpom.Application/Cashier/RushOrderItem/RushOrderItem.cs`
+Endpoint: `POST /api/cashier/tickets/{ticketId:long}/order-items/rush` — `RushOrderItemEndpoint.cs`
+Permission: `OrderSendKitchen`
+
+**Command:** `Command(long TicketId, IReadOnlyList<long> OrderItemIds, bool Rush)` -> `Response(int UpdatedCount, bool Rush)`
+
+Flags or clears one or more order-item lines as RUSH. KDS shows rushed items with a fire/priority indicator. Rush is only valid on active items (PENDING/PROCESSING/READY); DONE/CANCELLED items are rejected. Bumps `KITCHEN` + `FLOOR_PLAN` version scopes.
 Permission: `OrderItemRefundLine` (`order_item:refund_line`)
 
 Creates a negative-quantity DRAFT cart line for an already-cooked OrderItem. The refund then
@@ -848,6 +867,16 @@ Permission: `TicketSplit`
 calculation formula). The caller must hold the source table lock before calling preview.
 
 ---
+
+### 5.6 UpdateTicketBuyer
+
+File: `Rpom.Application/Cashier/UpdateTicketBuyer/UpdateTicketBuyer.cs`
+Endpoint: `PUT /api/cashier/tickets/{ticketId:long}/buyer` — `UpdateTicketBuyerEndpoint.cs`
+Permission: `EInvoiceUpdateBuyer`
+
+**Command:** `Command(long TicketId, string CustomerName, string? TaxCode, string? Address, string? Email, string? PhoneNumber, string? Cccd)` -> `Response(long TicketId, string BuyerType)`
+
+Updates buyer information on the Ticket entity (BuyerCustomerName, BuyerTaxCode, etc.) before closing. If TaxCode is provided, `BuyerType` is set to `"COMPANY"`; otherwise `"INDIVIDUAL"`. These buyer fields are copied to the `EInvoice` snapshot at `CloseTicket` time. Only allowed while the ticket is OPEN.
 
 ## 6. Cart Item Pricing
 
@@ -1257,6 +1286,8 @@ new area's pricing/menu.
 - `MarkDoneOrderItem/MarkDoneOrderItem.cs`
 - `MarkDoneComponent/MarkDoneComponent.cs`
 - `CancelOrderItem/CancelOrderItem.cs`
+- `RushOrderItem/RushOrderItem.cs`
+- `UpdateTicketBuyer/UpdateTicketBuyer.cs`
 - `TransferTable/TransferTable.cs`
 - `MergeTicket/MergeTicket.cs`
 - `SplitTicket/SplitTicket.cs`
@@ -1286,6 +1317,8 @@ new area's pricing/menu.
 - `Tickets/MarkDoneOrderItemEndpoint.cs`
 - `Tickets/MarkDoneComponentEndpoint.cs`
 - `Tickets/CancelOrderItemEndpoint.cs`
+- `Tickets/RushOrderItemEndpoint.cs`
+- `Tickets/UpdateTicketBuyerEndpoint.cs`
 - `Tickets/TransferTableEndpoint.cs`
 - `Tickets/MergeTicketEndpoint.cs`
 - `Tickets/SplitTicketEndpoint.cs`

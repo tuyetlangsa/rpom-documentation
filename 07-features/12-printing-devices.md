@@ -7,7 +7,7 @@ The Printing & Devices feature covers three tightly integrated subsystems:
 | Subsystem | Purpose |
 |---|---|
 | **Printing** | Physical receipt/kitchen-slip printing via a queue-based architecture. A Windows Print Service polls pending jobs, fetches print data, binds it into a `.repx` template shipped on disk with the service, and sends it to the Windows spooler. |
-| **POS Terminal** | Register POS client machines per counter, heartbeat tracking, activate/deactivate. |
+| **POS Terminal** | Register POS client machines, heartbeat tracking, activate/deactivate. |
 | **Customer Display** | Register customer-facing screens (1:1 bound to a POS terminal), token activation, polling for QR/payment state, idle media display. |
 
 The **device status** (`GetDeviceStatus`) provides a unified monitoring dashboard for Owner/Manager.
@@ -168,18 +168,17 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/PosTerminal.cs`
 | Field | Type | Notes |
 |---|---|---|
 | `Id` | int | PK |
-| `CounterId` | int | FK to Counter |
 | `Name` | string(100) | Display name |
 | `DeviceToken` | string(64) | Secret token, generated as GUID N (32 hex chars) on register |
 | `LastSeenAt` | DateTime? | Heartbeat — updated when terminal creates QR |
 | `IsActive` | bool | Default true |
 | `CreatedAt` | DateTime | |
 | `UpdatedAt` | DateTime | |
-| Navigation: `Counter` | virtual Counter | |
+
+`CounterId` was dropped by migration `20260720212735_DropPosTerminalCounter` — a POS terminal is no longer bound to a single counter. The operating counter is decided at runtime by the cashier's open `CashDrawerSession` and the ticket being handled.
 
 **Indexes** (PosTerminalConfiguration.cs):
 - `DeviceToken` unique — line 19
-- `CounterId` — line 20
 
 ### 2.8 CustomerDisplay
 
