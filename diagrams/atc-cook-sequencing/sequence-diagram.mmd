@@ -1,0 +1,135 @@
+---
+title: Cook Sequencing (ATC) - Sequence Diagram
+---
+sequenceDiagram
+    actor Cook as Kitchen Staff
+    participant UI as CookSuggestion<br/>Strip
+    participant EP as :GetCookSuggestions<br/>Endpoint
+    participant SND as :Mediator
+    participant H as :GetCookSuggestions<br/>Handler
+    participant CS as :CurrentStaff
+    participant CFG as :ConfigValue<br/>Service
+    participant DB as :ApplicationDb<br/>Context
+    participant EST as :CookTime<br/>Estimator
+    participant SC as :CookSuggestion<br/>Scorer
+    participant SQL as :Database
+
+    Note over Cook,SQL: Goal: tell the cook which waiting dish is the best one to start next.<br/>The KDS board itself keeps its original first-come-first-served order --<br/>this flow only fills an extra "Cook next" strip above it, and the cook still decides.
+
+    Cook->>UI: 1.1 Open the KDS board of the station<br/>(the strip also refreshes by itself when the KITCHEN version changes)
+    UI->>EP: 2.1 GET /api/kitchen/cook-suggestions<br/>(no parameters -- the station comes from the logged-in staff)
+
+    alt Missing or invalid permission (kds:view)
+        EP-->>UI: 2.2 401 / 403 returned by the framework middleware,<br/>before the endpoint body runs
+    else Authorized
+        EP->>SND: 3.1 sender.Send(new GetCookSuggestions.Query(), ct)
+        SND->>H: 4.1 Handle(Query request, CancellationToken ct)
+        Note over SND: MediatR routes the query to the single handler registered for it,<br/>passing through the logging and exception-handling pipeline behaviours.
+
+        H->>CS: 4.2 currentStaff.KitchenStationId
+        CS-->>H: 4.3 int? stationId
+        Note over CS: The station is read from the claims of the authenticated staff,<br/>rebuilt on every request. It is never taken from the request body,<br/>so a cook can only ever see their own queue.
+
+        alt stationId is null
+            H-->>SND: 5.1.1 Result.Failure(KitchenStationErrors.NotSelected)
+            SND-->>EP: 5.1.2 Result.Failure
+            EP-->>UI: 5.1.3 404 Not Found
+        else Station selected
+            H->>DB: 4.4 db.KitchenStations<br/>.Where(s => s.Id == stationId.Value && s.IsActive)<br/>.Select(s => new { s.Id, s.Name }).FirstOrDefaultAsync(ct)
+            DB->>SQL: 4.5 Execute SQL query
+            SQL-->>DB: 4.6 Response
+            DB-->>H: 4.7 station
+
+            alt station is null
+                H-->>SND: 5.2.1 Result.Failure(KitchenStationErrors.NotFound)
+                SND-->>EP: 5.2.2 Result.Failure
+                EP-->>UI: 5.2.3 404 Not Found
+            else Station found
+                H->>CFG: 4.8 config.GetBoolAsync(ConfigCodes.KitchenAtcEnabled, true, ct)
+                CFG-->>H: 4.9 bool enabled
+                Note over CFG: Every tunable value lives in the ConfigValues table and is read by its<br/>code through the same DbContext, so an operator can change the<br/>behaviour without a redeploy.
+
+                alt enabled == false
+                    H-->>SND: 5.3.1 Result.Success(new Response(station.Id, station.Name, []))
+                    SND-->>EP: 5.3.2 Result.Success
+                    EP-->>UI: 5.3.3 200 OK -- the strip stays hidden and the<br/>FIFO board behaves exactly as before the feature existed
+                else enabled == true
+                    Note over H,SQL: STEP 1 -- collect the queue. Only dishes this station still has to cook are<br/>candidates: status PENDING, order already sent, ticket still open, and refund<br/>lines excluded (OriginalOrderItemId == null) because a refund is never cooked.
+
+                    H->>DB: 4.10 db.OrderItems.Where(oi =><br/>oi.KitchenStationId == stationId.Value<br/>&& oi.Status == OrderItemStatus.Pending<br/>&& oi.OriginalOrderItemId == null<br/>&& (oi.Order.Status == OrderStatus.Sent || oi.Order.Status == OrderStatus.Processing)<br/>&& oi.Ticket.Status == TicketStatus.Open)<br/>.Select(oi => new Row(...)).ToListAsync(ct)
+                    DB->>SQL: 4.11 Execute SQL query
+                    SQL-->>DB: 4.12 Response
+                    DB-->>H: 4.13 List<Row> lineRows
+
+                    H->>DB: 4.14 db.OrderItemDetails.Where(d =><br/>d.KitchenStationId == stationId.Value<br/>&& d.Status == OrderItemStatus.Pending<br/>&& d.OrderItem.OriginalOrderItemId == null<br/>&& (d.OrderItem.Order.Status == Sent || d.OrderItem.Order.Status == Processing)<br/>&& d.OrderItem.Ticket.Status == TicketStatus.Open)<br/>.Select(d => new Row(...)).ToListAsync(ct)
+                    DB->>SQL: 4.15 Execute SQL query
+                    SQL-->>DB: 4.16 Response
+                    DB-->>H: 4.17 List<Row> compRows
+                    Note over H: A set-menu component has no send time of its own, so the projection takes<br/>SentAt and IsRushed from the parent OrderItem, its own PrepMinutes and<br/>IsLate, and Quantity = d.Quantity * d.OrderItem.Quantity.<br/>var rows = lineRows.Concat(compRows).ToList()
+
+                    alt rows.Count == 0
+                        H-->>SND: 5.4.1 Result.Success(new Response(station.Id, station.Name, []))
+                        SND-->>EP: 5.4.2 Result.Success
+                        EP-->>UI: 5.4.3 200 OK (nothing to suggest)
+                    else rows.Count > 0
+                        H->>DB: 4.18 db.KitchenOrderPins<br/>.Where(p => p.KitchenStationId == stationId.Value)<br/>.Select(p => p.OrderId).ToListAsync(ct)
+                        DB->>SQL: 4.19 Execute SQL query
+                        SQL-->>DB: 4.20 Response
+                        DB-->>H: 4.21 HashSet<long> pinnedOrderIds
+
+                        Note over H,SQL: STEP 2 -- learn p, how long each dish really takes,<br/>from the durations already recorded by the kitchen.
+
+                        H->>EST: 4.22 estimator.GetMedianMinutesAsync(<br/>rows.Select(r => r.ItemId).Distinct().ToList(), ct)
+                        EST->>CFG: 4.23 GetIntAsync(KitchenAtcEstimatorMinSamples, 5, ct)<br/>GetIntAsync(KitchenLateThresholdMinutes, 15, ct)<br/>GetIntAsync(KitchenAtcEstimatorRefreshMinutes, 10, ct)
+                        CFG-->>EST: 4.24 minSamples, defaultPrep, refreshMin
+                        EST->>EST: 4.25 cache.GetOrCreateAsync("kitchen.cook_time_samples", entry => {<br/>entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(Math.Max(1, refreshMin))<br/>return BuildSamplesAsync(ct) })
+
+                        EST->>DB: 4.26 db.OrderItems.Where(o => o.StartCookAt != null && o.ReadyAt != null<br/>&& o.ReadyAt >= since && o.ReadyAt > o.StartCookAt<br/>&& o.OriginalOrderItemId == null)<br/>.Select(o => new { o.ItemId, Start = o.StartCookAt.Value, Ready = o.ReadyAt.Value })
+                        DB->>SQL: 4.27 Execute SQL query
+                        SQL-->>DB: 4.28 Response
+                        DB-->>EST: 4.29 Observed cook durations of finished single dishes
+                        EST->>DB: 4.30 db.OrderItemDetails.Where(d => same filters through d.OrderItem)<br/>.Select(d => new { d.ItemId, Start, Ready })
+                        DB->>SQL: 4.31 Execute SQL query
+                        SQL-->>DB: 4.32 Response
+                        DB-->>EST: 4.33 Observed cook durations of finished set components
+                        Note over EST: since = clock.UtcNow.AddDays(-windowDays), windowDays clamped to 1..90.<br/>Both timestamp columns are projected raw and subtracted in memory,<br/>because TimeSpan.TotalMinutes has no SQL translation.
+
+                        EST->>EST: 4.34 Add(map, r.ItemId, (r.Ready - r.Start).TotalMinutes, cap)<br/>-- skips any value <= 0 or > outlierCapMinutes
+                        EST->>DB: 4.35 db.Items.Where(i => itemIds.Contains(i.Id))<br/>.Select(i => new { i.Id, i.PrepMinutes }).ToDictionaryAsync(...)
+                        DB->>SQL: 4.36 Execute SQL query
+                        SQL-->>DB: 4.37 Response
+                        DB-->>EST: 4.38 prepById
+                        EST->>EST: 4.39 CookTimeEstimation.Resolve(samples, prep, defaultPrep, minSamples)<br/>= samples.Count >= minSamples ? Median(samples) : prep ?? defaultMinutes<br/>then floored at 1.0
+                        Note over EST: The MEDIAN is used instead of the average because a single dish a cook<br/>forgot to bump would drag an average far off. The whole sample map is<br/>cached because the KDS polls every few seconds.
+                        EST-->>H: 4.40 IReadOnlyDictionary<int, double> pById
+
+                        H->>CFG: 4.41 GetDecimalAsync(KitchenAtcK, 2.0m, ct)<br/>GetIntAsync(KitchenAtcTopN, 5, ct)<br/>GetIntAsync(KitchenLateThresholdMinutes, 15, ct)<br/>GetIntAsync(KitchenAtcNearDueMinutes, 5, ct)<br/>GetIntAsync(KitchenAtcQuickMinutes, 4, ct)
+                        CFG-->>H: 4.42 k, topN, defaultPrep, nearDue, quick
+                        H->>H: 4.43 var candidates = rows.Select(r => new CookCandidate(..., r.SentAt, r.PrepMinutes,<br/>pById.TryGetValue(r.ItemId, out double p) ? p : Math.Max(1, defaultPrep),<br/>r.IsRushed, pinnedOrderIds.Contains(r.OrderId), r.IsLate)).ToList()
+
+                        Note over H,SC: STEP 3 -- score and rank. This is the ATC (Apparent Tardiness Cost) rule.
+
+                        H->>SC: 4.44 CookSuggestionScorer.Rank(candidates, clock.UtcNow,<br/>k, defaultPrep, topN)
+                        SC->>SC: 4.45 double pBar = candidates.Average(c => c.P)<br/>if (pBar < 1.0) pBar = 1.0<br/>if (k <= 0) k = 1.0
+                        Note over SC: pBar is the yardstick that makes the urgency term comparable<br/>between a 2-minute soup and a 15-minute hotpot.
+                        loop foreach (CookCandidate c in candidates)
+                            SC->>SC: 4.46 double p = c.P < 1.0 ? 1.0 : c.P<br/>int prep = c.PrepMinutes ?? defaultPrepMinutes<br/>double dueInMin = (c.SentAt.AddMinutes(prep) - now).TotalMinutes<br/>double slack = dueInMin - p<br/>double urgency = Math.Exp(-Math.Max(slack, 0) / (k * pBar))<br/>double score = (1.0 / p) * urgency<br/>scored.Add(new ScoredCandidate(c, score, dueInMin, slack))
+                        end
+                        Note over SC: Reading of the two parts: 1/p prefers the dish that returns a finished plate<br/>soonest, and urgency raises a dish as its deadline approaches. Slack is<br/>clamped at 0, so a dish that is already late stops escalating and cannot<br/>block dishes that can still be served on time.
+                        SC->>SC: 4.47 scored.OrderByDescending(s => s.Candidate.IsRushed)<br/>.ThenByDescending(s => s.Candidate.IsPinned)<br/>.ThenByDescending(s => s.Score)<br/>.ThenBy(s => s.Candidate.SentAt).Take(topN).ToList()
+                        Note over SC: Rush (pushed by the cashier) and pin (chosen by the cook) are hard overrides<br/>placed above the score, because a human who marks a dish urgent expects it<br/>at the very top. Equal scores fall back to send order, so the strip stays stable<br/>between two polls instead of reshuffling.
+                        SC-->>H: 4.48 IReadOnlyList<ScoredCandidate> ranked
+
+                        H->>H: 4.49 var suggestions = ranked.Select((s, i) => new Suggestion(<br/>i + 1, ..., s.Candidate.P, s.DueInMinutes, s.Score,<br/>s.Candidate.IsRushed, s.Candidate.IsLate, s.Candidate.IsPinned,<br/>Reasons(s, nearDue, quick))).ToList()
+                        Note over H: Reasons(...) returns the badges RUSHED / PINNED / LATE / NEAR_DUE / QUICK.<br/>They are derived from the same numbers, are display-only, and never change<br/>the ranking -- they exist so the cook can see WHY a dish is suggested.
+
+                        H-->>SND: 5.0.1 Result.Success(new Response(<br/>station.Id, station.Name, suggestions))
+                        SND-->>EP: 5.0.2 Result.Success
+                        EP-->>UI: 5.0.3 result.MatchOk() -- 200 OK { kitchenStationId,<br/>kitchenStationName, suggestions[] }
+                        UI-->>Cook: 6.1 Render the "Cook next" strip (Top-N).<br/>Tapping a suggestion jumps to the order card that contains it
+                        Cook->>UI: 6.2 Decide and press Start Cook<br/>(advisory only -- the FIFO board and the manual pin/rush<br/>controls are untouched, so the cook keeps the final say)
+                    end
+                end
+            end
+        end
+    end

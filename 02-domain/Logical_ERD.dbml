@@ -35,8 +35,11 @@ Project RPOM {
   database_type: 'SQL Server'
   Note: '''
     RPOM Logical ERD — POS & vận hành cho nhà hàng.
-    Bao gồm Area A + B + C + D + E + F + H + I (AI Operations Assistant)
-    + Cross-cutting AuditLog. Còn lại Area G (Staff Scheduling) sẽ thêm sau.
+    Bao gồm đầy đủ Area A → L: Access Control, Restaurant Setup, Menu & Pricing,
+    Operational Config, Sales, Reservation, Staff Scheduling, Inventory,
+    AI Operations Assistant, Cash Documents, Kitchen Notification,
+    Lock Suggestion + Cross-cutting AuditLog & DomainVersion.
+    87 bảng, gom sẵn thành 15 TableGroup để render trên dbdiagram.io.
   '''
 }
 
@@ -2499,7 +2502,7 @@ Table DomainVersion {
 // ============================================================================
 // 17 bảng dưới đây tồn tại trong source code nhưng THIẾU trong bản .dbml cũ
 // (TableLock, Module, Page, StaffAccountPageAccess, ConfigValue, RoundingConfig,
-// PosTerminal, CustomerDisplay, PrintConfig, PrintTemplate, PrintJob,
+// PosTerminal, CustomerDisplay, PrintConfig, PrintJob,
 // StaffNotification, NotificationReadState, ItemAreaLock, PaymentTransaction,
 // TicketInvoice, TicketInvoiceLine). Cột & kiểu map trực tiếp từ entity .cs.
 // Source code là chuẩn.
@@ -2510,7 +2513,7 @@ Table DomainVersion {
 Table TableLock {
   TableId          int          [pk, ref: > "Table".Id, note: '1 lock / bàn — pessimistic UI lock chống 2 nhân viên thao tác cùng bàn']
   StaffAccountId   int          [not null, ref: > StaffAccount.Id]
-  StaffName        nvarchar(200)[not null, note: 'Denorm để hiển thị "đang mở bởi X"']
+  StaffName        nvarchar(200) [not null, note: 'Denorm để hiển thị "đang mở bởi X"']
   AcquiredAt       datetime2(3) [not null, default: `sysutcdatetime()`]
   LastHeartbeatAt  datetime2(3) [not null, note: 'Poll heartbeat; lock hết hạn nếu quá TTL']
   Note: 'Table lock cho concurrency (Restaurant/TableLock.cs)'
@@ -2600,7 +2603,7 @@ Table TicketInvoiceLine {
 Table Module {
   Id            int          [pk, increment]
   Code          varchar(50)  [not null, unique]
-  Name          nvarchar(100)[not null]
+  Name          nvarchar(100) [not null]
   DisplayOrder  smallint     [not null, default: 0]
   Note: 'Nhóm phân hệ UI (ERP). (Access/Module.cs)'
 }
@@ -2608,7 +2611,7 @@ Table Module {
 Table Page {
   Id            int          [pk, increment]
   Code          varchar(50)  [not null, unique]
-  Name          nvarchar(100)[not null]
+  Name          nvarchar(100) [not null]
   ModuleId      int          [not null, ref: > Module.Id]
   DisplayOrder  smallint     [not null, default: 0]
   Note: 'Trang/màn hình thuộc Module; cấp quyền theo trang. (Access/Page.cs)'
@@ -2646,7 +2649,7 @@ Table RoundingConfig {
 Table PosTerminal {
   Id           int          [pk, increment]
   CounterId    int          [not null, ref: > Counter.Id]
-  Name         nvarchar(100)[not null]
+  Name         nvarchar(100) [not null]
   DeviceToken  varchar(100) [not null, unique]
   LastSeenAt   datetime2(3)
   IsActive     boolean      [not null, default: true]
@@ -2658,7 +2661,7 @@ Table PosTerminal {
 Table CustomerDisplay {
   Id                 int          [pk, increment]
   PosTerminalId      int          [not null, ref: > PosTerminal.Id]
-  Name               nvarchar(100)[not null]
+  Name               nvarchar(100) [not null]
   DeviceToken        varchar(100) [not null, unique]
   ActivatedClientId  varchar(100)
   ActivatedAt        datetime2(3)
@@ -2675,19 +2678,9 @@ Table PrintConfig {
   CounterId         int          [ref: > Counter.Id]
   KitchenStationId  int          [ref: > KitchenStation.Id]
   PrintType         varchar(30)  [not null, note: 'PrintType: TAM_TINH | KET_THUC | BEP (xem PrintType.cs)']
-  PrinterName       nvarchar(100)[not null]
+  PrinterName       nvarchar(100) [not null]
   UpdatedAt         datetime2(3) [not null, default: `sysutcdatetime()`]
   Note: 'Map loại bản in → máy in theo counter/station. (Operations/PrintConfig.cs)'
-}
-
-Table PrintTemplate {
-  Id           int          [pk, increment]
-  PrintType    varchar(30)  [not null]
-  Name         nvarchar(100)[not null]
-  FileContent  varbinary    [not null, note: 'Nội dung template (binary)']
-  Version      int          [not null, default: 0]
-  UpdatedAt    datetime2(3) [not null, default: `sysutcdatetime()`]
-  Note: 'Template bản in. (Operations/PrintTemplate.cs)'
 }
 
 Table PrintJob {
@@ -2695,7 +2688,7 @@ Table PrintJob {
   PrintType         varchar(30)  [not null]
   EntityType        varchar(50)  [not null, note: 'PrintEntityType: TICKET | ORDER ...']
   EntityId          bigint       [not null]
-  PrinterName       nvarchar(100)[not null]
+  PrinterName       nvarchar(100) [not null]
   CounterId         int          [ref: > Counter.Id]
   KitchenStationId  int          [ref: > KitchenStation.Id]
   Status            varchar(20)  [not null, default: 'PENDING', note: 'PrintJobStatus: PENDING | PRINTED | FAILED']
@@ -2710,8 +2703,8 @@ Table StaffNotification {
   CounterId        int          [not null, ref: > Counter.Id]
   AreaId           int          [ref: > Area.Id]
   Type             varchar(30)  [not null, note: 'StaffNotificationType']
-  Title            nvarchar(200)[not null]
-  Body             nvarchar(500)[not null]
+  Title            nvarchar(200) [not null]
+  Body             nvarchar(500) [not null]
   RefItemId        int
   CreatedByStaffId int          [not null, ref: > StaffAccount.Id]
   CreatedAt        datetime2(3) [not null, default: `sysutcdatetime()`]
@@ -2736,4 +2729,377 @@ Table ItemAreaLock {
   LockedAt          datetime2(3) [not null, default: `sysutcdatetime()`]
   indexes { (ItemId, AreaId) [pk] }
   Note: 'Khóa món hết hàng theo khu vực. (Operations/ItemAreaLock.cs)'
+}
+
+// ============================================================================
+// AREA G — STAFF SCHEDULING
+// ----------------------------------------------------------------------------
+// Xếp lịch làm việc theo tuần. Template mô tả "tuần chuẩn cần bao nhiêu người,
+// ca nào, vai trò nào"; Schedule là một tuần cụ thể sinh ra từ template và được
+// Manager publish; ScheduleAssignment là từng ô (ngày × ca × vai trò) đã gán
+// nhân viên. ShiftSwapRequest cho phép 2 nhân viên đổi ca cho nhau.
+// Version int trên ScheduleAssignment: optimistic concurrency — 2 người cùng
+// duyệt swap trên một ô thì người sau bị chặn thay vì ghi đè.
+// ============================================================================
+
+Table ScheduleTemplate {
+  Id            int           [pk, increment]
+  Name          nvarchar(200) [not null]
+  Description   nvarchar(500)
+  IsActive      boolean       [not null, default: true]
+  CreatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt     datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Mẫu tuần chuẩn. Nguồn để sinh nháp lịch cho một tuần bất kỳ.'
+}
+
+Table ScheduleTemplateLine {
+  Id                  int  [pk, increment]
+  ScheduleTemplateId  int  [not null, ref: > ScheduleTemplate.Id, note: 'Cascade delete theo template']
+  DayOfWeek           smallint [not null, note: '0=CN .. 6=T7']
+  ShiftId             int  [not null, ref: > Shift.Id]
+  RoleId              int  [not null, ref: > Role.Id]
+  RequiredCount       int  [not null, note: 'Cần bao nhiêu người cho (ngày, ca, vai trò) này']
+  indexes { (ScheduleTemplateId, DayOfWeek, ShiftId, RoleId) [unique] }
+  Note: 'Một dòng nhu cầu nhân sự của template.'
+}
+
+Table Schedule {
+  Id                int           [pk, increment]
+  WeekStartDate     date          [not null, unique, note: 'Thứ Hai của tuần — mỗi tuần chỉ 1 lịch']
+  Status            varchar(20)   [not null, default: 'DRAFT', note: 'DRAFT | PUBLISHED | DELETED']
+  SourceTemplateId  int           [ref: > ScheduleTemplate.Id, note: 'Null nếu lập tay hoàn toàn']
+  GenerationType    varchar(10)   [not null, note: 'AUTO (sinh từ template) | MANUAL']
+  PublishedAt       datetime2(3)  [note: 'Set khi Manager publish — nhân viên chỉ thấy lịch sau mốc này']
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Lịch làm việc của một tuần.'
+}
+
+Table ScheduleAssignment {
+  Id              int          [pk, increment]
+  ScheduleId      int          [not null, ref: > Schedule.Id, note: 'Cascade delete theo lịch tuần']
+  WorkDate        date         [not null]
+  ShiftId         int          [not null, ref: > Shift.Id]
+  RoleId          int          [not null, ref: > Role.Id]
+  StaffAccountId  int          [ref: > StaffAccount.Id, note: 'Null = ô trống chưa gán ai']
+  Version         int          [not null, default: 0, note: 'Optimistic concurrency — swap và sửa tay tranh nhau cùng một ô']
+  CreatedAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  indexes { (StaffAccountId, WorkDate) }
+  Note: 'Một ô lịch: ngày × ca × vai trò × người.'
+}
+
+Table ShiftSwapRequest {
+  Id                          int          [pk, increment]
+  RequesterStaffAccountId     int          [not null, ref: > StaffAccount.Id]
+  RequesterAssignmentId       int          [not null, ref: > ScheduleAssignment.Id]
+  RequesterAssignmentVersion  int          [not null, note: 'Version lúc gửi yêu cầu — lệch nghĩa là ô đã bị sửa, yêu cầu hết hiệu lực']
+  TargetStaffAccountId        int          [not null, ref: > StaffAccount.Id]
+  TargetAssignmentId          int          [not null, ref: > ScheduleAssignment.Id]
+  TargetAssignmentVersion     int          [not null]
+  EarliestShiftStartAt        datetime2(3) [not null, note: 'Ca sớm nhất trong 2 ca — dùng để tự hết hạn yêu cầu khi ca đã bắt đầu']
+  Status                      varchar(20)  [not null, default: 'PENDING', note: 'PENDING | APPROVED | REJECTED | CANCELLED | EXPIRED']
+  ReviewedByStaffAccountId    int          [ref: > StaffAccount.Id]
+  ReviewNote                  nvarchar(500)
+  ReviewedAt                  datetime2(3)
+  EscalationEmailSentAt       datetime2(3) [note: 'Mốc đã gửi email nhắc Manager — tránh gửi lặp']
+  CreatedAt                   datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt                   datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Yêu cầu đổi ca giữa 2 nhân viên, chờ Manager duyệt.'
+}
+
+// ============================================================================
+// AREA J — CASH DOCUMENTS (phiếu thu / phiếu chi)
+// ----------------------------------------------------------------------------
+// Tiền mặt ra vào két KHÔNG gắn với bán hàng: trả nhà cung cấp, chi phí phát
+// sinh, thu nợ... Document là phần chung (mã, loại, ngày, trạng thái); Receive
+// và Payment là 2 nhánh 1-1 mang số tiền và tên đối tác. Cả hai đều buộc vào
+// một CashDrawerSession đang mở nên tự động vào đối chiếu cuối ca.
+// ============================================================================
+
+Table DocumentType {
+  Id         int          [pk, increment]
+  Code       varchar(30)  [not null, unique]
+  Name       nvarchar(100) [not null]
+  Direction  varchar(10)  [not null, note: 'RECEIVE (thu) | PAYMENT (chi) — quyết định loại phiếu được tạo']
+  IsActive   boolean      [not null, default: true]
+  CreatedAt  datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt  datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Danh mục loại phiếu thu/chi.'
+}
+
+Table Document {
+  Id              bigint       [pk, increment]
+  Code            varchar(30)  [not null, unique, note: 'Sinh tự động theo hướng + ngày']
+  DocumentTypeId  int          [not null, ref: > DocumentType.Id]
+  Direction       varchar(10)  [not null, note: 'Phải khớp DocumentType.Direction']
+  DocumentDate    date         [not null]
+  Description     nvarchar(500)
+  Status          varchar(10)  [not null, default: 'ACTIVE', note: 'ACTIVE | VOIDED — huỷ phiếu là đổi trạng thái, không xoá']
+  CreatedAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  UpdatedAt       datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Phần chung của phiếu thu/chi.'
+}
+
+Table Receive {
+  DocumentId            bigint        [pk, ref: - Document.Id, note: '1-1 với Document, cascade delete']
+  CashDrawerSessionId   bigint        [not null, ref: > CashDrawerSession.Id, note: 'Phiên két đang mở lúc lập phiếu']
+  CounterId             int           [not null, ref: > Counter.Id]
+  Amount                decimal(18,2) [not null, note: 'Bắt buộc > 0']
+  PayerName             nvarchar(200) [note: 'Người nộp tiền']
+  CreatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Phiếu thu — tiền vào két.'
+}
+
+Table Payment {
+  DocumentId            bigint        [pk, ref: - Document.Id, note: '1-1 với Document, cascade delete']
+  CashDrawerSessionId   bigint        [not null, ref: > CashDrawerSession.Id]
+  CounterId             int           [not null, ref: > Counter.Id]
+  Amount                decimal(18,2) [not null, note: 'Bắt buộc > 0']
+  PayeeName             nvarchar(200) [note: 'Người nhận tiền']
+  CreatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Phiếu chi — tiền ra khỏi két.'
+}
+
+// ============================================================================
+// AREA K — KITCHEN NOTIFICATION
+// ----------------------------------------------------------------------------
+// Thông báo nội bộ giữa bếp và các bếp khác (hết nguyên liệu, món khoá...).
+// Tách khỏi StaffNotification vì bếp không gắn với Counter mà gắn với Station.
+// ============================================================================
+
+Table KitchenNotification {
+  Id                        bigint        [pk, increment]
+  Type                      varchar(40)   [not null, note: 'Loại sự kiện: INGREDIENT_LOCK, ITEM_LOCK, ...']
+  Title                     nvarchar(200) [not null]
+  Body                      nvarchar(1000) [not null]
+  RefItemId                 int           [ref: > Item.Id, note: 'Món/nguyên liệu liên quan, nếu có']
+  CreatedByKitchenStationId int           [ref: > KitchenStation.Id, note: 'Bếp phát sinh thông báo']
+  CreatedByStaffId          int           [not null, ref: > StaffAccount.Id]
+  CreatedAt                 datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Append-only. Không sửa, không xoá.'
+}
+
+Table KitchenNotificationReadState {
+  StaffAccountId          int          [pk, ref: > StaffAccount.Id]
+  LastReadNotificationId  bigint       [not null, default: 0]
+  UpdatedAt               datetime2(3) [not null, default: `sysutcdatetime()`]
+  Note: 'Con trỏ đã-đọc-tới-đâu của mỗi nhân viên bếp.'
+}
+
+// ============================================================================
+// AREA L — AI LOCK SUGGESTION & KNOWLEDGE BASE
+// ----------------------------------------------------------------------------
+// Hệ thống đề xuất khoá món khi nguyên liệu sắp hết: bài toán tối ưu (OR) chọn
+// tập món nên khoá để giữ doanh thu cao nhất, sau đó LLM review lại và Manager
+// duyệt. AiRestaurantContext + RestaurantKnowledge là kiến thức nền do chủ quán
+// nhập, được chunk vào RagDocumentChunk cho trợ lý AI.
+// ============================================================================
+
+Table LockSuggestion {
+  Id                  bigint        [pk, increment]
+  Status              varchar(20)   [not null, default: 'PENDING', note: 'PENDING | READY | APPROVED | REJECTED | EXPIRED | SUPERSEDED']
+  SupersededById      bigint        [ref: > LockSuggestion.Id, note: 'Đề xuất mới thay thế đề xuất này']
+  HorizonUntil        datetime2(3)  [not null, note: 'Tính tới mốc thời gian nào (vd hết ca tối nay)']
+  HorizonSource       varchar(20)   [not null, default: 'DEFAULT', note: 'CONTEXT (suy từ kiến thức quán) | DEFAULT']
+  HorizonBasis        nvarchar(500) [not null, note: 'Giải thích vì sao chọn mốc đó — để người duyệt kiểm chứng']
+  OrProjectedGain     decimal(18,2) [not null, note: 'Doanh thu dự kiến giữ được theo lời giải tối ưu']
+  LlmVerdict          varchar(20)   [note: 'ACCEPT | MODIFY | REJECT — LLM có đồng ý với lời giải tối ưu không']
+  LlmProjectedGain    decimal(18,2)
+  LlmReasoning        nvarchar(max)
+  IsBelowOrBaseline   boolean       [not null, note: 'true = phương án LLM kém hơn lời giải tối ưu, cảnh báo cho người duyệt']
+  AiConversationId    bigint        [ref: > AiConversation.Id]
+  AiModel             varchar(100)
+  AiLatencyMs         int
+  AiTokenCount        int
+  CreatedAt           datetime2(3)  [not null, default: `sysutcdatetime()`]
+  ExpiresAt           datetime2(3)  [not null, note: 'Quá hạn thì tự chuyển EXPIRED — tồn kho đã đổi, đề xuất không còn đúng']
+  ReviewedAt          datetime2(3)
+  ReviewedByStaffId   int           [ref: > StaffAccount.Id]
+  Note: 'Một lượt đề xuất khoá món. Người quyết định cuối vẫn là Manager.'
+}
+
+Table LockSuggestionItem {
+  Id                    bigint        [pk, increment]
+  LockSuggestionId      bigint        [not null, ref: > LockSuggestion.Id, note: 'Cascade delete']
+  ItemId                int           [not null, ref: > Item.Id, note: 'Món được đề xuất khoá']
+  PrimaryIngredientId   int           [not null, ref: > Item.Id, note: 'Nguyên liệu thiếu chính khiến món này bị đề xuất']
+  ValueDensity          decimal(18,2) [not null, note: 'Doanh thu trên một đơn vị nguyên liệu — cơ sở xếp hạng']
+  ProjectedConsumption  decimal(18,3) [not null]
+  RevenueShare          decimal(9,6)  [not null]
+  InOrRecommendation    boolean       [not null, note: 'Có trong lời giải tối ưu không']
+  InLlmRecommendation   boolean       [not null, note: 'Có trong phương án LLM không']
+  AiReason              nvarchar(1000)
+  IsApproved            boolean       [note: 'Null = chưa duyệt; Manager tick từng món']
+  SortOrder             int           [not null, default: 0]
+  CreatedAt             datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Từng món trong một đề xuất khoá.'
+}
+
+Table LockSuggestionIngredient {
+  Id                bigint        [pk, increment]
+  LockSuggestionId  bigint        [not null, ref: > LockSuggestion.Id, note: 'Cascade delete']
+  IngredientId      int           [not null, ref: > Item.Id]
+  UsableQty         decimal(18,3) [not null, note: 'Còn dùng được bao nhiêu']
+  RequiredQty       decimal(18,3) [not null, note: 'Cần bao nhiêu tới mốc HorizonUntil']
+  ShortfallQty      decimal(18,3) [not null, note: 'Thiếu bao nhiêu = Required - Usable']
+  CreatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  indexes { (LockSuggestionId, IngredientId) [unique] }
+  Note: 'Bức tranh thiếu hụt nguyên liệu tại thời điểm ra đề xuất.'
+}
+
+Table AiRestaurantContext {
+  Id                int           [pk, increment]
+  Content           nvarchar(max) [not null, note: 'Mô tả tự do về quán: giờ cao điểm, đặc thù món, quy ước nội bộ']
+  UpdatedByStaffId  int           [ref: > StaffAccount.Id]
+  UpdatedAt         datetime2(3)  [not null, default: `sysutcdatetime()`]
+  IsActive          boolean       [not null, default: true, note: 'Chỉ một bản active được nạp vào prompt']
+  Note: 'Bối cảnh quán do chủ nhập, ghép vào prompt của trợ lý AI.'
+}
+
+Table RestaurantKnowledge {
+  Id         bigint        [pk, increment]
+  Title      nvarchar(200) [not null]
+  Content    nvarchar(max) [not null]
+  IsActive   boolean       [not null, default: true]
+  CreatedAt  datetime2(3)  [not null, default: `sysutcdatetime()`]
+  UpdatedAt  datetime2(3)  [not null, default: `sysutcdatetime()`]
+  Note: 'Bài kiến thức nghiệp vụ do quán tự viết. Được chunk vào RagDocumentChunk (SourceType = RESTAURANT_KNOWLEDGE).'
+}
+
+// ==========================================================================
+// TABLE GROUPS — dùng khi render trên dbdiagram.io.
+// Mỗi bảng thuộc đúng một nhóm (dbdiagram không cho một bảng ở 2 nhóm).
+// ==========================================================================
+
+TableGroup A_AccessControl [color: #dc2626] {
+  PermissionGroup
+  Permission
+  Role
+  StaffAccount
+  StaffAccountPermission
+  Module
+  Page
+  StaffAccountPageAccess
+}
+
+TableGroup B_RestaurantSetup [color: #0891b2] {
+  Counter
+  Area
+  "Table"
+  PosTerminal
+  CustomerDisplay
+}
+
+TableGroup C_MenuCatalog [color: #16a34a] {
+  Uom
+  Category
+  Item
+  ItemCategory
+  ChoiceCategory
+  Modifier
+  SetMenu
+  SetMenuDetail
+  AreaMenuCategory
+  ItemUomConversion
+}
+
+TableGroup C_Pricing [color: #ca8a04] {
+  PriceTable
+  PriceVariant
+  PriceVariantArea
+  PriceEntry
+  DiscountPolicy
+  DiscountPolicyCondition
+}
+
+TableGroup D_OperationalConfig [color: #0d9488] {
+  Shift
+  KitchenStation
+  Printer
+  PrintConfig
+  PrintJob
+  ConfigValue
+  RoundingConfig
+  CancellationReason
+  Denomination
+  PaymentMethod
+}
+
+TableGroup E_Sales [color: #2563eb] {
+  Ticket
+  Order
+  CartItem
+  CartItemDetail
+  OrderItem
+  OrderItemDetail
+  TicketItemSum
+  TableLock
+}
+
+TableGroup E_Payment [color: #059669] {
+  TicketPaymentDetail
+  PaymentTransaction
+  CashDrawerSession
+  CashDrawerCashCount
+}
+
+TableGroup E_Invoicing [color: #be185d] {
+  EInvoice
+  TicketInvoice
+  TicketInvoiceLine
+}
+
+TableGroup F_Reservation [color: #7c3aed] {
+  Reservation
+  ReservationTable
+}
+
+TableGroup G_StaffScheduling [color: #4f46e5] {
+  ScheduleTemplate
+  ScheduleTemplateLine
+  Schedule
+  ScheduleAssignment
+  ShiftSwapRequest
+}
+
+TableGroup H_Inventory [color: #ea580c] {
+  ItemStock
+  StockMovement
+  BomLine
+  IngredientLock
+  ItemAreaLock
+}
+
+TableGroup I_AiAssistant [color: #9333ea] {
+  AiConversation
+  AiMessage
+  AiToolCallLog
+  AiNotification
+  RagDocumentChunk
+  AiRestaurantContext
+  RestaurantKnowledge
+  LockSuggestion
+  LockSuggestionItem
+  LockSuggestionIngredient
+}
+
+TableGroup J_CashDocument [color: #65a30d] {
+  DocumentType
+  Document
+  Receive
+  Payment
+}
+
+TableGroup K_Notification [color: #db2777] {
+  KitchenOrderPin
+  KitchenNotification
+  KitchenNotificationReadState
+  StaffNotification
+  NotificationReadState
+}
+
+TableGroup X_CrossCutting [color: #64748b] {
+  AuditLog
+  DomainVersion
 }

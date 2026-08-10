@@ -50,6 +50,7 @@ keys — get the values from the team password manager, not from git:
 | Key | Kind |
 |---|---|
 | `einvoice.enabled` | `true` / `false` |
+| `einvoice.auto_publish_enabled` | `true` / `false` |
 | `einvoice.minvoice_base_url` | `https://<MST>-<tenant>.minvoice.site` (test) or `.minvoice.app` (prod) |
 | `einvoice.username` / `einvoice.password` | MInvoice API account |
 | `einvoice.ma_dvcs` | branch code issued by MInvoice |
@@ -201,7 +202,8 @@ Seeded by `ConfigValueSeeder` (defaults below); admin edits at runtime. Catalog 
 
 | Code | Type | Default | Meaning |
 |---|---|---|---|
-| `einvoice.enabled` | BOOL | `false` | Master switch for auto-issue. **Off by default** so nothing publishes until configured. |
+| `einvoice.enabled` | BOOL | `false` | Whether `CloseTicket` creates an e-invoice request for each closed bill. **Off by default.** It does *not* gate manual issuing. |
+| `einvoice.auto_publish_enabled` | BOOL | `false` | Whether the background worker publishes pending requests on its own. **Independent of `einvoice.enabled`** — off means requests sit until a cashier publishes them. |
 | `einvoice.minvoice_base_url` | TEXT | `https://0106026495-999.minvoice.site` | MInvoice host (test tenant). |
 | `einvoice.username` | TEXT | `""` | MInvoice API username. |
 | `einvoice.password` | TEXT | `""` | MInvoice API password. *(plaintext — see Open Issue #3)* |
@@ -428,3 +430,58 @@ auth. `einvoice.taxlookup_quickmaster_url` should be set to the full path up to 
 
 A fill-in template for all of the above lives at repo root as `einvoice-credentials.local.md`
 (git-ignored via `*.local.md`) — fill values there, then load into `ConfigValue`.
+
+
+---
+
+## Two switches, two decisions (2026-08-10)
+
+`einvoice.enabled` used to gate both request creation and the publishing worker, which made the two
+indistinguishable: turning the feature off also killed manual issuing, and a ticket closed while it
+was off could never be invoiced afterwards (nothing else in the codebase inserts an `EInvoice` row —
+`CloseTicket.cs:204` is the only writer).
+
+They are now separate:
+
+| Switch | Gates | Read by |
+|---|---|---|
+| `einvoice.enabled` | creating the request when a bill closes | `CloseTicket.cs:194` |
+| `einvoice.auto_publish_enabled` | the worker publishing pending requests | `ProcessPendingEInvoices.cs:32` |
+
+The four combinations:
+
+| enabled | auto_publish | Behaviour |
+|---|---|---|
+| off | off | Nothing automatic. Cashier issues per ticket by hand. |
+| on | off | Request created at close, held until a cashier presses publish (grace window is indefinite). |
+| on | on | Fully automatic — the pre-2026-08-10 behaviour of `einvoice.enabled=true`. |
+| off | on | Worker runs but finds nothing to publish unless requests were created some other way. |
+
+**Upgrade note:** the seeder is additive and never rewrites existing rows, so a database that had
+`einvoice.enabled=true` keeps auto-creating requests but **stops auto-publishing** until
+`einvoice.auto_publish_enabled` is also set to `true`.
+
+## Issuing by hand for a bill that has no request (2026-08-10)
+
+`CloseTicket` only creates the `EInvoice` row when `einvoice.enabled` was on **at the moment the
+bill closed**, and nothing re-runs for past tickets. Every other use case opened with a lookup that
+failed `EInvoice.NotFound`, so those bills were permanently un-invoiceable even after switching the
+flag on. The content was never missing: `TicketInvoice` is written unconditionally on close.
+
+`ManualEInvoiceRequest` (`src/Rpom.Application/EInvoicing/ManualEInvoiceRequest.cs`) closes that
+gap. It refuses tickets that are not `CLOSED` or have no `TicketInvoice` snapshot — there is
+nothing to invoice in those cases.
+
+| Use case | Behaviour when the row is missing |
+|---|---|
+| `GetEInvoiceDetail` | Returns a **draft** built from `Ticket.Buyer*` + the snapshot. Nothing is written, so merely opening the dialog creates no document. |
+| `UpdateEInvoiceBuyer` | Creates the row, then applies the edit. |
+| `PublishEInvoiceNow` | Creates the row, then publishes. |
+
+Rows created this way carry **`ScheduledPublishAt = null`**. The worker selects
+`Status == Pending && ScheduledPublishAt <= now`, which NULL never satisfies, so a hand-made
+request waits for a cashier instead of being swept up and sent to the tax authority — a published
+invoice can only be cancelled, not undone.
+
+`PublishEInvoiceNow` deliberately does **not** check `einvoice.enabled`: that flag governs
+automatic creation, not whether a cashier may issue one.

@@ -23,7 +23,7 @@ The KDS feature covers:
 **Key architectural decisions:**
 
 1. **KitchenStationId is a SNAPSHOT at send time** — not a live FK lookup (`OrderItem.cs:77`, `OrderItemDetail.cs:42`). This decouples in-flight items from master-data changes. If `Item.KitchenStationId` changes, dishes already in the kitchen stay at their original station.
-2. **Component-level lifecycle (Option B)** — Set menu components that are kitchen-routed (`KitchenStationId != null`) are cooked independently at their stations. The parent OrderItem status is DERIVED from its components, not stored directly (`OrderItemDetail.cs:13-17`). This was chosen over Option A (parent-only lifecycle) to allow parallel cooking of set components across multiple stations.
+2. **Component-level lifecycle (Option B)** — Set menu components that are kitchen-routed (`KitchenStationId != null`) are cooked independently at their stations. The parent OrderItem status is DERIVED from its components and persisted to `OrderItem.Status` by the rollup (§6.4), rather than being set by a lifecycle action of its own (`OrderItemDetail.cs:13-17`). Readers — including the KDS — consume that stored value; they do not recompute it. This was chosen over Option A (parent-only lifecycle) to allow parallel cooking of set components across multiple stations.
 3. **Separate ItemAreaLock table** instead of an `IsLocked` column on Item — because lock state is per-area, not global. An item might be out-of-stock at the bar area but available in the dining area. This also enables the cascade lock pattern: an IngredientLock (global) creates ItemAreaLock rows with `IsIngredientLock=true` for every area serving the recipe item (`ItemAreaLock.cs:14-18`).
 4. **Migrated from Cashier to Kitchen endpoints** — `StartCookOrderItem` and `MarkReadyOrderItem` were originally implemented as Cashier endpoints (`StartCookOrderItemEndpoint.cs:1-32` COMMENTED OUT, `MarkReadyOrderItemEndpoint.cs:1-32` COMMENTED OUT). The migration to dedicated Kitchen endpoints (`api/kitchen/order-items/start-cook`, `api/kitchen/order-items/mark-ready`) was done because: (a) kitchen staff should not need cashier permissions; (b) the kitchen endpoints omit `ticketId` (station-gated, not ticket-gated) for a simpler UX; (c) the Cashier variants would have required cross-ticket lookup. `MarkDoneOrderItem` and `CancelOrderItem` remain on Cashier because they are FOH actions (serve dish, cancel before cooking).
 5. **Late detection is BE-authoritative** (since 2026-07-11) — a 30s background job (`MarkLateOrderItemsJob`) stamps a sticky `OrderItem.IsLate` / `OrderItemDetail.IsLate` flag when a PENDING dish exceeds its per-item threshold (`Item.PrepMinutes`, falling back to the config `kitchen.late_threshold_minutes` = 15). `LateMinutes` is frozen at MarkDone for reporting. Rush (`OrderItem.IsRushed`) is gated to late lines only. See §10. (As of 2026-07-27 every FE surface — Cashier/Order `OrderDetailTab` **and** the KDS `KdsBoard` — consumes `IsLate` from the API; the earlier FE-computed 30-minute hardcode in `KdsBoard.tsx` has been removed.)
@@ -201,6 +201,8 @@ The rollup logic is in `OrderRollup.BumpFullyTerminalOrdersAsync()`: for each af
 ### 3.7 Domain Version Bumps
 
 Every write handler bumps `VersionScopes.Kitchen` ("KITCHEN") to notify polling FE clients. Some handlers also bump `FLOOR_PLAN` (when table state changes) and `MENU` (when items are locked/unlocked affecting menu visibility).
+
+**KITCHEN is the only scope the kitchen page polls** (`KitchenPage.tsx` — `syncFromVersions(['KITCHEN'])`), and all six reloaders on that page register under it: the KDS queue, cook-suggestion strip, order history, menu-lock board, ingredient-lock board, and ingredient panel. Anything a kitchen screen displays must therefore bump `KITCHEN` — bumping only `MENU` leaves the kitchen stale no matter how correct the write is. This is why lock/unlock (item + ingredient) and `CreateStockMovement` bump `KITCHEN` alongside `MENU`.
 
 **Source:** `VersionScopes.cs:13`
 
@@ -434,6 +436,34 @@ Called after StartCookComponent, MarkReadyComponent, and during ProcessReturnIte
 **Design contract:** Caller must `SaveChanges` component changes BEFORE calling rollup (so DB reflects new statuses), then `SaveChanges` again after.
 
 **Source:** `SetComponentRollup.cs`
+
+#### Exposing the rolled-up status to the KDS
+
+`GetKitchenOrders` returns the parent status on every set component row as
+`KitchenItem.ParentStatus` (`GetKitchenOrders.cs:46-50`), projected from
+`d.OrderItem.Status` — the value this rollup maintains. It is `null` on standalone
+item rows, which have no parent.
+
+The KDS renders that value verbatim on the set header row
+(`KdsBoard.tsx`, `SetGroupBlock`); `kitchenOrderDisplay.ts` carries it onto the
+`DisplayBlock` of type `set`.
+
+**The frontend must NOT re-derive a set's status from the components it received.**
+Both queries in `GetKitchenOrders` filter by the caller's station
+(`oi.KitchenStationId == stationId`, `d.KitchenStationId == stationId`), so a set whose
+components span several stations is only ever partially visible to any one KDS —
+a locally derived status would describe that station's slice, not the set.
+
+Historical note: the frontend previously derived it locally via `deriveSetStatus()`,
+whose rule ordering treated `READY` as no progress (`some PENDING -> PENDING` was
+checked without first asking whether any component had already advanced). A set with
+one PENDING and one READY component therefore displayed `PENDING`, so the badge moved
+*backwards* from `PROCESSING` to `PENDING` when a component finished cooking — while
+the database, correctly, held `PROCESSING` (rule 3 above counts `READY` as progress).
+That function was removed; the rollup value is now the single source of truth.
+
+`GetKitchenOrderHistory` does not return `ParentStatus` — the history board shows
+per-component counts only, no set status badge.
 
 ### 6.5 StartCook Component
 
@@ -722,6 +752,17 @@ Returns the menu filtered to items relevant to the current station, with lock st
 2. Items within those categories assigned to this station, OR set menus with components at this station
 
 **Lock state per item:** returns `IsLocked`, `LockNote`, `LockedAt` from `ItemAreaLock`.
+
+**Set-menu composition:** each item also carries `IsSetMenu` and `ComponentItemIds` — the COMPONENT
+rows of that set, empty for single items. The lock board uses them to mark which items belong to a
+combo (`buildMenuSetRelationIndex` in `src/utils/menuSetRelations.ts` inverts the map in memory).
+
+Return them here rather than letting the client discover them: the board previously issued
+`GET /api/items/{id}/set-menu` for *every* item in the menu just to learn which ones were sets —
+one burst of N requests on first open, mostly 404s, and against an endpoint gated by
+`MasterDataView` (an ERP master-data permission kitchen accounts are not guaranteed to hold,
+`GetSetMenuEndpoint.cs:19`). The relation already lives in `SetMenuDetails`, which the lock path
+itself queries (`ItemAreaLockSupport.cs:208-211`).
 
 **Source:** `GetKitchenMenuEndpoint.cs:14-20`, `GetKitchenMenu.cs` handler
 

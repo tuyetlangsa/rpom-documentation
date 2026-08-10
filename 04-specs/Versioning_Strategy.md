@@ -277,6 +277,15 @@ Mọi event bên dưới đều bump `MENU` (không phụ thuộc id):
 | 4 | OrderItem MARK READY (PROCESSING → READY) | `MarkReady` | + `FLOOR_PLAN` |
 | 5 | OrderItem MARK DONE (READY → DONE) | `MarkDone` | + `FLOOR_PLAN` |
 | 6 | OrderItem CANCEL (PENDING → CANCELLED) | `CancelOrderItem` | + `FLOOR_PLAN` |
+| 7 | Khoá / mở khoá món theo khu | `LockItemArea`, `UnlockItemArea`, `UnlockAllItemAreas` | + `FLOOR_PLAN`, `MENU` |
+| 8 | Khoá / mở khoá nguyên liệu | `LockIngredient`, `UnlockIngredient` | + `FLOOR_PLAN`, `MENU` |
+| 9 | Nhập / xuất kho | `CreateStockMovement` | + `MENU` |
+
+**Vì sao 7–9 phải bump KITCHEN**: màn Bếp poll **duy nhất** scope `KITCHEN`
+(`KitchenPage.tsx` — `syncFromVersions(['KITCHEN'])`), và cả 6 reloader trên trang đó đăng ký theo
+`KITCHEN`. Bảng khoá món, bảng khoá NVL và panel nguyên liệu đều đọc trạng thái khoá + tồn kho, nên
+một event chỉ bump `MENU` sẽ **không bao giờ** tới được màn Bếp. Trước đây điều này khiến panel
+nguyên liệu phải tự poll full payload mỗi 1.2s thay vì dựa vào version — đã gỡ.
 
 **Chưa implement KITCHEN bump** (code chưa bump KITCHEN cho các event này):
 - Item routing UPDATE (đổi KitchenStationId) — `UpdateItem` hiện chỉ bump `MENU`

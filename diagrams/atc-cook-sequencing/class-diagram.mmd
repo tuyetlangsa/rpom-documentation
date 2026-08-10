@@ -1,0 +1,265 @@
+---
+title: Cook Sequencing (ATC) - Class Diagram
+---
+classDiagram
+direction TB
+
+class GetCookSuggestionsEndpoint {
+  +MapEndpoint(app: IEndpointRouteBuilder) : void
+}
+
+class ISender {
+  <<interface>>
+  +Send(commandOrQuery) : Task~Result~
+}
+
+class GetCookSuggestionsQuery {
+}
+
+class GetCookSuggestionsResponse {
+  +KitchenStationId: int
+  +KitchenStationName: string
+  +Suggestions: IReadOnlyList~Suggestion~
+}
+
+class Suggestion {
+  +Rank: int
+  +IsSetComponent: bool
+  +Id: long
+  +ParentOrderItemId: long?
+  +OrderId: long
+  +TicketId: long
+  +TicketCode: string
+  +TableId: int
+  +TableCode: string
+  +ItemId: int
+  +ItemName: string
+  +Quantity: decimal
+  +SentAt: DateTime
+  +EstCookMinutes: double
+  +DueInMinutes: double
+  +Score: double
+  +IsRushed: bool
+  +IsLate: bool
+  +IsPinned: bool
+  +Reasons: IReadOnlyList~string~
+}
+
+class GetCookSuggestionsHandler {
+  -db: IDbContext
+  -currentStaff: ICurrentStaff
+  -estimator: ICookTimeEstimator
+  -clock: IDateTimeProvider
+  -config: IConfigValueService
+  +Handle(request: Query, ct: CancellationToken) : Task~Result~Response~~
+  -Reasons(s: ScoredCandidate, nearDue: int, quick: int) : IReadOnlyList~string~
+}
+
+class CookSuggestionScorer {
+  +Rank(candidates: IReadOnlyList~CookCandidate~, now: DateTime, k: double, defaultPrepMinutes: int, topN: int) : IReadOnlyList~ScoredCandidate~
+}
+
+class CookCandidate {
+  +IsSetComponent: bool
+  +Id: long
+  +ParentOrderItemId: long?
+  +OrderId: long
+  +TicketId: long
+  +TicketCode: string
+  +TableId: int
+  +TableCode: string
+  +ItemId: int
+  +ItemName: string
+  +Quantity: decimal
+  +SentAt: DateTime
+  +PrepMinutes: int?
+  +P: double
+  +IsRushed: bool
+  +IsPinned: bool
+  +IsLate: bool
+}
+
+class ScoredCandidate {
+  +Candidate: CookCandidate
+  +Score: double
+  +DueInMinutes: double
+  +Slack: double
+}
+
+class ICookTimeEstimator {
+  <<interface>>
+  +GetMedianMinutesAsync(itemIds: IReadOnlyCollection~int~, ct: CancellationToken = default) : Task~IReadOnlyDictionary~int, double~~
+}
+
+class CookTimeEstimator {
+  -db: IDbContext
+  -clock: IDateTimeProvider
+  -config: IConfigValueService
+  -cache: IMemoryCache
+  +GetMedianMinutesAsync(itemIds: IReadOnlyCollection~int~, ct: CancellationToken = default) : Task~IReadOnlyDictionary~int, double~~
+  -BuildSamplesAsync(ct: CancellationToken) : Task~Dictionary~int, List~double~~~
+}
+
+class CookTimeEstimation {
+  +Resolve(samples: IReadOnlyList~double~, prepMinutes: int?, defaultMinutes: int, minSamples: int) : double
+  -Median(values: IReadOnlyList~double~) : double
+}
+
+class IDbContext {
+  <<interface>>
+  +KitchenStations: DbSet~KitchenStation~
+  +KitchenOrderPins: DbSet~KitchenOrderPin~
+  +OrderItems: DbSet~OrderItem~
+  +OrderItemDetails: DbSet~OrderItemDetail~
+  +Items: DbSet~Item~
+  +ConfigValues: DbSet~ConfigValue~
+  +SaveChangesAsync(cancellationToken: CancellationToken = default) : Task~int~
+}
+
+class ApplicationDbContext {
+  +KitchenStations: DbSet~KitchenStation~
+  +KitchenOrderPins: DbSet~KitchenOrderPin~
+  +OrderItems: DbSet~OrderItem~
+  +OrderItemDetails: DbSet~OrderItemDetail~
+  +Items: DbSet~Item~
+  +ConfigValues: DbSet~ConfigValue~
+  +SaveChangesAsync(cancellationToken: CancellationToken = default) : Task~int~
+}
+
+class KitchenStation {
+  +Id: int
+  +Code: string
+  +Name: string
+  +Description: string?
+  +DisplayOrder: short
+  +IsActive: bool
+  +CreatedAt: DateTime
+  +UpdatedAt: DateTime
+}
+
+class KitchenOrderPin {
+  +KitchenStationId: int
+  +OrderId: long
+  +PinnedAt: DateTime
+  +PinnedByStaffId: int
+}
+
+class OrderItem {
+  +Id: long
+  +OrderId: long
+  +TicketId: long
+  +ItemId: int
+  +ItemCode: string
+  +ItemName: string
+  +UomId: int
+  +UomCode: string
+  +UomName: string
+  +Quantity: decimal
+  +UnitPrice: decimal
+  +ChoicePricePerUnit: decimal
+  +VatPercent: decimal
+  +ServiceChargePercent: decimal
+  +ServiceChargeVatPercent: decimal
+  +LineSubtotal: decimal
+  +LineDiscountPercent: decimal
+  +LineDiscountAmount: decimal
+  +TicketDiscountPercent: decimal
+  +TicketDiscountAmount: decimal
+  +TotalDiscountAmount: decimal
+  +ServiceChargeAmount: decimal
+  +VatItemAmount: decimal
+  +VatScAmount: decimal
+  +VatAmount: decimal
+  +LineTotal: decimal
+  +KitchenStationId: int?
+  +Status: string
+  +IsLate: bool
+  +LateMinutes: int?
+  +SentAt: DateTime
+  +StartCookAt: DateTime?
+  +ReadyAt: DateTime?
+  +DoneAt: DateTime?
+  +CancelledAt: DateTime?
+  +CancellationReasonId: int?
+  +CancellationNote: string?
+  +CancelledByStaffId: int?
+  +OriginalOrderItemId: long?
+  +Notes: string?
+  +IsRushed: bool
+  +CreatedAt: DateTime
+  +UpdatedAt: DateTime
+  +Version: int
+}
+
+class OrderItemDetail {
+  +Id: int
+  +OrderItemId: long
+  +ChoiceCategoryId: int?
+  +ItemId: int
+  +ItemName: string
+  +ComponentType: string
+  +Quantity: decimal
+  +ExtraPrice: decimal
+  +Notes: string?
+  +KitchenStationId: int?
+  +Status: string
+  +StartCookAt: DateTime?
+  +ReadyAt: DateTime?
+  +DoneAt: DateTime?
+  +IsLate: bool
+  +LateMinutes: int?
+  +CreatedAt: DateTime
+  +UpdatedAt: DateTime
+}
+
+class Item {
+  +Id: int
+  +Code: string
+  +Name: string
+  +Description: string?
+  +ImageUrl: string?
+  +BaseUomId: int
+  +VatPercent: decimal
+  +IsStockable: bool
+  +HasRecipe: bool
+  +LowStockThreshold: decimal?
+  +PrepMinutes: int?
+  +KitchenStationId: int?
+  +IsActive: bool
+  +CreatedAt: DateTime
+  +UpdatedAt: DateTime
+}
+
+class ConfigValue {
+  +Code: string
+  +Value: string?
+  +ValueType: string
+  +Group: ConfigGroup
+  +Description: string?
+  +UpdatedAt: DateTime
+  +UpdatedByStaffAccountId: int?
+}
+
+GetCookSuggestionsEndpoint ..> ISender : uses
+GetCookSuggestionsEndpoint ..> GetCookSuggestionsQuery : uses
+GetCookSuggestionsEndpoint ..> GetCookSuggestionsResponse : uses
+GetCookSuggestionsHandler ..> GetCookSuggestionsQuery : uses
+GetCookSuggestionsHandler ..> GetCookSuggestionsResponse : uses
+GetCookSuggestionsResponse ..> Suggestion : uses
+GetCookSuggestionsHandler ..> IDbContext : uses
+GetCookSuggestionsHandler ..> ICookTimeEstimator : uses
+GetCookSuggestionsHandler ..> CookSuggestionScorer : uses
+GetCookSuggestionsHandler ..> CookCandidate : uses
+CookSuggestionScorer ..> CookCandidate : uses
+CookSuggestionScorer ..> ScoredCandidate : uses
+ScoredCandidate ..> CookCandidate : uses
+ICookTimeEstimator <|.. CookTimeEstimator : implements
+CookTimeEstimator ..> CookTimeEstimation : uses
+CookTimeEstimator ..> IDbContext : uses
+IDbContext <|.. ApplicationDbContext : implements
+ApplicationDbContext ..> KitchenStation : uses
+ApplicationDbContext ..> KitchenOrderPin : uses
+ApplicationDbContext ..> OrderItem : uses
+ApplicationDbContext ..> OrderItemDetail : uses
+ApplicationDbContext ..> Item : uses
+ApplicationDbContext ..> ConfigValue : uses

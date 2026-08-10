@@ -1,0 +1,50 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "Arial, Helvetica, sans-serif",
+    "fontSize": "14px",
+    "primaryColor": "#FFFFFF",
+    "primaryBorderColor": "#000000",
+    "primaryTextColor": "#000000",
+    "lineColor": "#000000",
+    "secondaryColor": "#FFFFFF",
+    "tertiaryColor": "#FFFFFF",
+    "noteBkgColor": "#FFFFFF",
+    "noteTextColor": "#000000",
+    "noteBorderColor": "#000000",
+    "actorBkg": "#FFFFFF",
+    "actorBorder": "#000000",
+    "actorTextColor": "#000000",
+    "actorLineColor": "#000000",
+    "activationBkgColor": "#FFFFFF",
+    "activationBorderColor": "#000000",
+    "signalColor": "#000000",
+    "signalTextColor": "#000000",
+    "labelBoxBkgColor": "#FFFFFF",
+    "labelBoxBorderColor": "#000000",
+    "labelTextColor": "#000000",
+    "loopTextColor": "#000000",
+    "altBackground": "#FFFFFF",
+    "classText": "#000000",
+    "sequenceNumberColor": "#FFFFFF",
+    "mainBkg": "#FFFFFF",
+    "nodeBorder": "#000000",
+    "titleColor": "#000000",
+    "edgeLabelBackground": "#FFFFFF",
+    "clusterBkg": "#FFFFFF",
+    "clusterBorder": "#000000"
+  },
+  "class": {
+    "useMaxWidth": false,
+    "htmlLabels": false
+  },
+  "sequence": {
+    "useMaxWidth": false,
+    "wrap": false,
+    "actorMargin": 60,
+    "messageFontSize": 13,
+    "noteFontSize": 13,
+    "boxMargin": 12
+  },
+  "htmlLabels": false
+}

@@ -499,7 +499,8 @@ All known codes, grouped by domain:
 - `transfer.use_target_area_service_charge` — use target area's SC when transferring (true)
 
 ### E-Invoice / MInvoice (BOOL)
-- `einvoice.enabled` — auto-issue e-invoice when a bill closes (false)
+- `einvoice.enabled` — create an e-invoice request when a bill closes (false)
+- `einvoice.auto_publish_enabled` — let the worker publish pending requests; independent of the above (false)
 
 ### E-Invoice / MInvoice (TEXT)
 - `einvoice.minvoice_base_url` — MInvoice host (test tenant) (`https://0106026495-999.minvoice.site`)

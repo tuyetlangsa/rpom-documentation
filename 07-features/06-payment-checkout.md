@@ -546,7 +546,7 @@ PENDING ──────> PUBLISHING ──────> PUBLISHED   (trang_th
 
 ### 5A.2 Publish worker
 
-A background worker scans every `einvoice.poll_interval_seconds` (15s) and publishes PENDING invoices once `einvoice.publish_delay_minutes` (5) has elapsed since close — the grace window in which the cashier can still fix buyer details. Failed publishes retry up to `einvoice.max_retry` (5). Toggle the whole feature with `einvoice.enabled` (default false).
+A background worker scans every `einvoice.poll_interval_seconds` (15s) and publishes PENDING invoices once `einvoice.publish_delay_minutes` (5) has elapsed since close — the grace window in which the cashier can still fix buyer details. Failed publishes retry up to `einvoice.max_retry` (5). Two switches, both default false: `einvoice.enabled` decides whether closing a bill creates the request, `einvoice.auto_publish_enabled` decides whether the worker publishes it. Neither gates manual issuing.
 
 **Implementation**: Quartz `EInvoicePublishJob` (`ConfigureEInvoicePublishJob.cs:18` — simple schedule, 15s interval, repeat forever) sends `ProcessPendingEInvoices.Command`. The handler takes up to `BatchSize = 50` rows per tick, and also re-checks rows stuck in `PUBLISHING` for longer than `StuckThreshold = 2 minutes` — crash recovery, so an invoice whose publish died mid-flight is not left hanging in a non-terminal state forever.
 
