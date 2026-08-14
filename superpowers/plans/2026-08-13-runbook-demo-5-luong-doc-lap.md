@@ -66,6 +66,28 @@ Sau Luồng 3, `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng` là Set Menu c
 | 89 | Lẩu hải sản | 25 | `BN` |
 | 91 | Lẩu riêu cua bắp bò | 25 | `BN` |
 
+### 3.2. Cổng cấu hình runtime và production bắt buộc
+
+Bộ cấu hình thật nằm tại `CapstoneProject\deploy-config` trên máy Windows dùng để chuẩn bị demo:
+
+- `deploy-config\production\prod.env`: biến môi trường backend production; đối chiếu và đặt tại `/etc/rpom/prod.env` **trước khi** chạy `compose.prod.yaml`.
+- `deploy-config\production\nexterp.env.production`: copy thành `NextERP\.env.production` **trước khi** build NextERP.
+- `deploy-config\local\db-config.sql`: nạp credential Azure OpenAI và MInvoice vào `config_values` **sau khi** toàn bộ essential seed hoàn tất.
+- `deploy-config\local\apply-local.sh`: chỉ dùng cho Docker local qua Git Bash/WSL; script copy env frontend và nạp `db-config.sql`.
+
+Không chạy `db-config.sql` ngay sau riêng `AccessSeeder`: file chỉ có lệnh `UPDATE`, trong khi các row `config_values` được tạo sau đó bởi `ConfigValueSeeder`. Thứ tự bắt buộc trước khi chuẩn bị master data là:
+
+1. Đặt backend env và frontend env đúng môi trường.
+2. Khởi động backend; chờ migration và toàn bộ essential seeder chạy xong.
+3. Trên Windows PowerShell, kiểm tra `Invoke-WebRequest http://localhost:5080/health -UseBasicParsing`; chỉ tiếp tục khi status là `200`.
+4. Với local Docker, chạy `Set-Location .\deploy-config\local`, sau đó `bash ./apply-local.sh`; với production, chạy `docker exec -i rpom-postgres psql -U postgres -d rpom -v ON_ERROR_STOP=1 < ../deploy-config/local/db-config.sql` trên server triển khai.
+5. Restart API để xóa mọi cache cấu hình; đăng nhập `owner / 123`, mở `Cấu hình nhà hàng`, xác nhận Azure OpenAI và MInvoice đã có giá trị cấu hình, không hiển thị hoặc đọc secret trên màn chiếu.
+6. Test nhanh: AI trả lời được một câu; MInvoice mở được thao tác phát hành; `print-service` đăng nhập được bằng secret trong `Bootstrap__PrintServicePassword`.
+
+`einvoice.taxlookup_api_key` chưa có trong bộ cấu hình này, nên không dùng nút tra cứu mã số thuế trong demo. File tham chiếu production cũ có thể còn `Bootstrap__OwnerPassword`; biến này đã lỗi thời và không còn được backend đọc. Tài khoản người dùng lấy từ bootstrap roster cố định, còn production chỉ cần giữ `Bootstrap__PrintServicePassword` cho Print Service.
+
+Không bắt đầu mục 4 nếu cổng trên chưa đạt; đặc biệt không dùng việc đăng nhập được bằng tài khoản bootstrap để kết luận AI, hóa đơn điện tử và Print Service đã được cấu hình đầy đủ.
+
 ## 4. Chuẩn bị master data trên NextERP
 
 Mỗi bảng dưới đây là một resource phải được dựng hoặc kiểm tra bằng UI, với `owner / 123`.
@@ -302,6 +324,8 @@ Sáu cổng rehearsal dưới đây đều là **PENDING — chưa được xác
 - [ ] Báo cáo có đúng bảy ngày doanh thu khác 0 từ giao dịch OMS thật.
 - [ ] `Win+5` chỉ thấy ticket vận hành tại `Bếp Nóng 2`; `Win+6` chỉ thấy chín món ATC tại `Bếp Nóng`.
 - [ ] `GIAM10` active/auto; `PV-VIP-UUDAI`, `Chọn nước dùng kèm`, `UUDAI_VIP5` chưa tồn tại trước Luồng 3.
+- [ ] API health `200`; backend/NextERP env đúng môi trường; `db-config.sql` đã nạp sau `ConfigValueSeeder`; API đã restart.
+- [ ] Azure OpenAI, MInvoice và Print Service đã smoke-test; không dùng tra cứu MST vì `einvoice.taxlookup_api_key` chưa có.
 - [ ] `NVL_GAO_ST25` bắt đầu đúng `10 kg`; `VIP1` open/unpaid; drawer `cashier01` đang mở.
 - [ ] **PENDING rehearsal:** Top 8 ban đầu đúng chính xác: Mì xào hải sản; Gỏi gà xé phay; Bún bò Huế; Nộm sứa hoa chuối; Gỏi tôm càng; Phở gà; Cơm gà Hải Nam; Lẩu riêu cua bắp bò.
 - [ ] **PENDING rehearsal:** `Lẩu hải sản` nhìn thấy trong hàng đợi nhưng không xuất hiện trong Top 8.

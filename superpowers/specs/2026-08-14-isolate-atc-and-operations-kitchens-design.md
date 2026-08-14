@@ -319,6 +319,13 @@ Runbook phải đổi toàn bộ số thứ tự, mục lục, slide chuyển c�
 
 ## 12. Kiểm tra và tiêu chí chấp nhận
 
+### Cổng cấu hình trước demo
+
+- Backend env production từ `CapstoneProject\deploy-config\production\prod.env` phải được đặt trước khi khởi động `compose.prod.yaml`; NextERP env phải được copy trước khi build frontend.
+- Chỉ nạp `deploy-config\local\db-config.sql` sau khi API health trả `200`, vì script chỉ `UPDATE` các row do `ConfigValueSeeder` tạo; chạy sau riêng `AccessSeeder` có thể cập nhật `0` row.
+- Sau khi nạp SQL phải restart API và smoke-test Azure OpenAI, MInvoice và đăng nhập Print Service.
+- Không demo tra cứu mã số thuế khi `einvoice.taxlookup_api_key` còn trống.
+
 ### Kiểm tra master data
 
 - Có đúng `BN — Bếp Nóng`, `BN2 — Bếp Nóng 2`, `BL — Bếp Lạnh` đang active.
