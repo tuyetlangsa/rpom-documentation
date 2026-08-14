@@ -75,54 +75,53 @@ Bộ cấu hình thật nằm tại `CapstoneProject\deploy-config` trên máy W
 - `deploy-config\local\db-config.sql`: nạp credential Azure OpenAI và MInvoice vào `config_values` **sau khi** toàn bộ essential seed hoàn tất.
 - `deploy-config\local\apply-local.sh`: chỉ dùng cho Docker local qua Git Bash/WSL; script copy env frontend và nạp `db-config.sql`.
 
-Không chạy `db-config.sql` ngay sau riêng `AccessSeeder`: file chỉ có lệnh `UPDATE`, trong khi các row `config_values` được tạo sau đó bởi `ConfigValueSeeder`. Thứ tự bắt buộc trước khi chuẩn bị master data là:
+Không chạy `db-config.sql` ngay sau riêng `AccessSeeder`: file chỉ có lệnh `UPDATE`, trong khi các row `config_values` được tạo sau đó bởi `ConfigValueSeeder`. Thứ tự bắt buộc trên database production mới là:
 
-1. Đặt backend env và frontend env đúng môi trường.
-2. Khởi động backend; chờ migration và toàn bộ essential seeder chạy xong.
-3. Trên Windows PowerShell, kiểm tra `Invoke-WebRequest http://localhost:5080/health -UseBasicParsing`; chỉ tiếp tục khi status là `200`.
-4. Với local Docker, chạy `Set-Location .\deploy-config\local`, sau đó `bash ./apply-local.sh`; với production, chạy `docker exec -i rpom-postgres psql -U postgres -d rpom -v ON_ERROR_STOP=1 < ../deploy-config/local/db-config.sql` trên server triển khai.
-5. Restart API để xóa mọi cache cấu hình; đăng nhập `owner / 123`, mở `Cấu hình nhà hàng`, xác nhận Azure OpenAI và MInvoice đã có giá trị cấu hình, không hiển thị hoặc đọc secret trên màn chiếu.
-6. Test nhanh: AI trả lời được một câu; MInvoice mở được thao tác phát hành; `print-service` đăng nhập được bằng secret trong `Bootstrap__PrintServicePassword`.
+1. Đặt backend/frontend env đúng môi trường; giữ `Seed__Demo=false`, tạm đặt `Seed__PresentationBaseline=true` trong `/etc/rpom/prod.env`.
+2. Chạy `docker compose --env-file /etc/rpom/prod.env -f compose.prod.yaml up -d --build api`; backend tự chạy migration, essential seed rồi presentation baseline seed.
+3. Kiểm tra log có `Presentation baseline seed completed.` và health trả `200`.
+4. Đổi ngay `Seed__PresentationBaseline=false`, chạy lại `docker compose --env-file /etc/rpom/prod.env -f compose.prod.yaml up -d --force-recreate api`; từ đây không bật lại cờ sau khi đã tạo cấu hình live.
+5. Chạy `docker exec -i rpom-postgres psql -U postgres -d rpom -v ON_ERROR_STOP=1 < ../deploy-config/local/db-config.sql` trên server triển khai; restart API để xóa cache cấu hình.
+6. Trên Windows, đăng nhập `owner / 123`, mở `Cấu hình nhà hàng`, xác nhận Azure OpenAI và MInvoice đã có giá trị nhưng không hiển thị/đọc secret trên màn chiếu.
+7. Test nhanh: AI trả lời được một câu; MInvoice mở được thao tác phát hành; `print-service` đăng nhập được bằng secret trong `Bootstrap__PrintServicePassword`.
 
 `einvoice.taxlookup_api_key` chưa có trong bộ cấu hình này, nên không dùng nút tra cứu mã số thuế trong demo. File tham chiếu production cũ có thể còn `Bootstrap__OwnerPassword`; biến này đã lỗi thời và không còn được backend đọc. Tài khoản người dùng lấy từ bootstrap roster cố định, còn production chỉ cần giữ `Bootstrap__PrintServicePassword` cho Print Service.
 
 Không bắt đầu mục 4 nếu cổng trên chưa đạt; đặc biệt không dùng việc đăng nhập được bằng tài khoản bootstrap để kết luận AI, hóa đơn điện tử và Print Service đã được cấu hình đầy đủ.
 
-## 4. Chuẩn bị master data trên NextERP
+## 4. Xác nhận master data đã được presentation baseline seed
 
-Mỗi bảng dưới đây là một resource phải được dựng hoặc kiểm tra bằng UI, với `owner / 123`.
+Không tạo lại các resource ở mục này. Dùng `owner / 123` để kiểm tra read-only trên NextERP sau khi cờ seed đã được trả về `false`.
 
-### 4.1. Trạm `BN2`
+### 4.1. Ba trạm bếp
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Bếp con` | `Tạo mới` → Code `BN2`; Tên hiển thị `Bếp Nóng 2`; Mô tả `Bếp xử lý các luồng vận hành bán hàng`; Thứ tự `2`; bật `Kích hoạt` → `Lưu` | `BN2 — Bếp Nóng 2` hiện `Đang dùng`. |
+| NextERP | `owner / 123` | `Bếp con` | Tìm lần lượt `BN`, `BN2`, `BL`; chỉ mở xem, không bấm sửa | Có đúng `BN — Bếp Nóng`, `BN2 — Bếp Nóng 2`, `BL — Bếp Lạnh`, đều active. |
 
 ### 4.2. Route năm món vận hành
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng ID `13`, `17`, `37`, `57`, `63` → `Sửa Item` > `Thông tin` → đặt `Trạm bếp` = `BN2 — Bếp Nóng 2` → `Lưu`; mở lại từng item để kiểm tra | Chả giò rế, Mực chiên giòn, Cơm gà xối mỡ, Phở bò tái, Bún chả Hà Nội đều route `BN2`. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng ID `13`, `17`, `37`, `57`, `63` → `Sửa Item` > `Thông tin`; chỉ kiểm tra, không bấm `Lưu` | Chả giò rế, Mực chiên giòn, Cơm gà xối mỡ, Phở bò tái, Bún chả Hà Nội đều route `BN2`. |
 
 ### 4.3. Khóa chín món ATC
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng item trong bảng 3.1 → `Sửa Item` > `Thông tin` → kiểm tra `Trạm bếp` = `BN — Bếp Nóng` và `Thời gian nấu` đúng `PrepMinutes`; chỉ bấm `Lưu` nếu một giá trị khác | Đủ chín món vẫn ở `BN`, `PrepMinutes` đúng bảng 3.1, không món ATC nào ở `BN2`. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng item trong bảng 3.1 → `Sửa Item` > `Thông tin`; chỉ kiểm tra, không bấm `Lưu` | Đủ chín món ở `BN`, `PrepMinutes` đúng bảng 3.1, không món ATC nào ở `BN2`. Nếu sai, xóa volume DB và dựng baseline lại; không chữa tay. |
 
 ### 4.4. Bàn vận hành và bàn ATC
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Bàn / Phòng / Máy` > `Bàn` | Chọn `Quầy Trung Tâm`, `Sảnh chính` → `Tạo nhiều`; prefix `T0`, bắt đầu `4`, số lượng `4`, ghế `4`, active → kiểm tra preview `T04 → T07` → `Lưu` | Có `T04`–`T07`, không mã trùng; `T04`/`T05` dùng ghép/trả, `T06`/`T07` backup. |
-| NextERP | `owner / 123` | `Bàn / Phòng / Máy` > `Bàn` | Chọn `Quầy Trung Tâm`, `Sảnh chính` → `Tạo nhiều`; prefix `T`, bắt đầu `8`, số lượng `3`, ghế `4`, active → preview `T08 → T10` → `Lưu` | `T08`–`T10` active và dành riêng ATC. |
-| NextERP | `owner / 123` | `Bàn / Phòng / Máy` > `Bàn` | Chọn `Quầy Trung Tâm`, `Khu VIP` → `Tạo nhiều`; prefix `VIP`, bắt đầu `3`, số lượng `2`, ghế `6`, active → preview `VIP3 → VIP4` → `Lưu` | `VIP3`/`VIP4` active và cùng `T08`–`T10` chỉ dành cho ATC. |
+| NextERP | `owner / 123` | `Bàn / Phòng / Máy` > `Quầy`, `Khu vực`, `Bàn` | Kiểm tra `Quầy Trung Tâm` quản lý `Sảnh chính`, `Khu VIP`; `Quầy Sân Vườn` quản lý `Khu Sân Vườn`, `Phòng Riêng`; đối chiếu mã bàn, không tạo/sửa | Có 2 quầy, 4 khu, 23 bàn: `T01–T10`, `VIP1–VIP4`, `SV01–SV05`, `PR01–PR04`; `T04/T05` dùng ghép-trả, `T06/T07` backup, `T08–T10/VIP3/VIP4` chỉ dành ATC. |
 
 ### 4.5. Thiết bị POS
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP; OMS | `owner / 123`; `cashier02 / 123`; `cashier01 / 123` | NextERP `Bàn / Phòng / Máy` > `Máy POS bán hàng`; OMS `/cau-hinh-may-pos` | `Tạo máy mới` → tạo `POS-QUAY-TRUNG-TAM-01`, lấy token và đặt vào profile `CASHIER-01`; lặp lại tạo `POS-QUAY-TRUNG-TAM-02`, đặt token vào profile `CASHIER-OPS` | Hai máy active; mỗi cashier profile có token riêng, không dùng chung token. |
+| NextERP; OMS | `owner / 123`; `cashier02 / 123`; `cashier01 / 123` | NextERP `Bàn / Phòng / Máy` > `Máy POS bán hàng`; OMS `/cau-hinh-may-pos` | Mở hai máy đã seed `POS-QUAY-TRUNG-TAM-01` và `POS-QUAY-TRUNG-TAM-02`; lấy token tương ứng và nhập vào hai browser profile `CASHIER-01`, `CASHIER-OPS` | Hai máy active; mỗi cashier profile có token riêng, không tạo POS mới và không dùng chung token. |
 | OMS Thu ngân | `cashier01 / 123` | Chọn `Thu ngân` → `Quầy Trung Tâm` → `Vào ca` | Chọn ca khớp giờ bảo vệ; tại mệnh giá `500.000` nhập số lượng `2` (tiền đầu ca `1.000.000đ`) → `Vào ca` | Drawer `cashier01` OPEN; `CASHIER-OPS` đang ở `Sơ đồ bàn`, không có panel mở hoặc khóa bàn. |
 
 ### 4.6. Cấu hình ATC
@@ -130,6 +129,15 @@ Mỗi bảng dưới đây là một resource phải được dựng hoặc ki�
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
 | NextERP | `owner / 123` | `Cấu hình nhà hàng` > `Bếp (KDS & ATC)` | Kiểm tra `kitchen.atc.enabled=true`, `kitchen.atc.k=2.0`, `kitchen.atc.top_n=8`, `kitchen.atc.estimator.window_days=30`, `kitchen.atc.estimator.min_samples=5`, `kitchen.atc.estimator.outlier_cap_minutes=240`, `kitchen.atc.estimator.refresh_minutes=10`, `kitchen.atc.near_due_minutes=5`, `kitchen.atc.quick_minutes=4`; chỉ bấm `Lưu thay đổi` khi có giá trị khác | Các khóa ATC có đúng giá trị; không ghi đè cấu hình khi không có thay đổi. |
+
+### 4.7. Catalog, giá, giảm giá và BOM nền
+
+| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
+|---|---|---|---|---|
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Lọc nhóm hàng bán; đối chiếu mã/tên và station, không sửa | Có 57 item bán: 9 item ATC chỉ ở `BN`, 5 item vận hành cố định ở `BN2`, danh mục mở rộng hợp ngữ nghĩa, đồ uống/tráng miệng phù hợp ở `BL`; `CB_TRUA_VAN_PHONG` chưa là Set Menu. |
+| NextERP | `owner / 123` | `Bảng giá bán` | Mở `PT-NIEM-YET` → `PV-NIEM-YET`; xem grid giá, không sửa | Chỉ có một variant nền không giới hạn giờ/ngày/khu và đủ 57 ô giá; chưa có `PV-VIP-UUDAI`. |
+| NextERP | `owner / 123` | `Chính sách giảm giá` | Tìm `GIAM10`, `GIAM100`, sau đó tìm `UUDAI_VIP5`; không sửa | Có đúng hai chính sách nền tự động: `GIAM10` có tầng 200.000đ/10% và 500.000đ/15%; `GIAM100` có tầng 1.000.000đ/100.000đ; `UUDAI_VIP5` chưa tồn tại. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` > `Công thức`; `Tồn kho` | Mở mẫu `Phở bò tái`, `Chả giò rế`, nguyên liệu liên quan; chỉ kiểm tra | Mỗi món `Có recipe` có BOM active, nguyên liệu stockable không route bếp; tồn đầu có ledger, không có ticket/order/hóa đơn dựng sẵn. |
 
 ## 5. Chuẩn bị dữ liệu UI cho từng luồng không-ATC
 
@@ -149,9 +157,9 @@ Không tạo Sale, cấu hình, kho, ghép/trả hoặc báo cáo bằng SQL. Đ
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | **Trước Luồng 3**, tạo/kiểm tra `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng` là ordinary item, thuộc hàng bán, active, `Trạm bếp = (Không)`, chưa là Set Menu; `Lưu` | State đầu của Luồng 3: ordinary item không station; trên sân khấu mới chuyển thành Set Menu container. |
-| NextERP | `owner / 123` | `Bảng giá bán` | Chọn bảng giá mặc định → tìm `CB_TRUA_VAN_PHONG` → nhập giá mặc định `149000` → `Lưu giá` | Giá mặc định là `149.000`; chưa có variant chuẩn bị trên sân khấu. |
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở `Cơm gà xối mỡ` → `Sửa Item` > `Thông tin` → kiểm tra `Trạm bếp = BN2 — Bếp Nóng 2` | Component route BN2; Coca-Cola và Pepsi vẫn BL. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Tìm `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng`; kiểm tra ordinary item, active, `Trạm bếp = (Không)`, chưa có Set Menu; không sửa | State đầu của Luồng 3 sẵn sàng để chuyển thành Set Menu trên sân khấu. |
+| NextERP | `owner / 123` | `Bảng giá bán` | Chọn `PT-NIEM-YET — Bảng giá niêm yết nhà hàng` → `PV-NIEM-YET — Giá niêm yết` → tìm `CB_TRUA_VAN_PHONG`; chỉ kiểm tra | Giá nền `149.000đ`; chưa có variant `PV-VIP-UUDAI`. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở `Cơm gà xối mỡ`, `Coca-Cola lon`, `Pepsi lon`; chỉ kiểm tra station | Cơm gà xối mỡ route BN2; Coca-Cola và Pepsi route BL. |
 | OMS Phục vụ bàn | `order01 / 123` | `Sơ đồ bàn` | Chọn `VIP1` → `Mở phiếu`; nhập `1` khách, ghi chú `Khách lẻ khu VIP`; không thêm món, không payment → bấm `X` | `VIP1` OPEN, unpaid, không khóa. |
 | NextERP | `owner / 123` | `Bảng giá bán`; `Loại lựa chọn`; `Chính sách giảm giá` | Tìm `PV-VIP-UUDAI`, `Chọn nước dùng kèm`, `UUDAI_VIP5`; không tạo các đối tượng này trong preparation | Cả ba absent trước phần trình bày. |
 
@@ -161,10 +169,7 @@ Không tạo Sale, cấu hình, kho, ghép/trả hoặc báo cáo bằng SQL. Đ
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Chọn nhóm nguyên vật liệu → `Tạo mới Item`; mã `NVL_GAO_ST25`, tên `Gạo ST25`, base `kg`, bật `Quản kho`, `Trạm bếp = (Không)`, tắt `Có recipe`, active → `Lưu` | `NVL_GAO_ST25` không station, không BOM. |
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` > `Sửa Item` > `Quy đổi đơn vị` | Mở lại item → `Thêm quy đổi đầu tiên` hoặc `Thêm` → chọn `g — Gam`; nhập `1 g = 0.001 kg`, active → `Lưu` | Quy đổi g sang kg active. |
-| NextERP | `owner / 123` | `Nhập/Xuất kho` | Chọn `Gạo ST25`; loại `Nhập kho`; số lượng `10`; đơn vị `kg`; lý do `Tồn đầu phục vụ bảo vệ` → `Ghi nhập/xuất` | Có movement nhập 10 kg. |
-| NextERP | `owner / 123` | `Tồn kho` | Tìm `NVL_GAO_ST25` | Tồn xác nhận chính xác `10 kg`. |
+| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` > `Sửa Item` > `Thông tin`, `Quy đổi đơn vị`; sau đó `Tồn kho` | Tìm `NVL_GAO_ST25 — Gạo ST25`; kiểm tra base `kg`, quản kho bật, không station/BOM; conversion `1 g = 0.001 kg`; chuyển `Tồn kho` kiểm tra số lượng; không ghi movement | Master data đã seed đúng và tồn đầu chính xác `10 kg`, sẵn sàng cho ba thao tác live `+2 kg`, `+500 g`, `-250 g`. |
 
 ### 5.4. Ghép phiếu và trả món
 
@@ -245,7 +250,7 @@ Trong toàn bộ luồng này giữ `Win+6`, profile `KITCHEN-ATC`, tài khoản
 
 | Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
 |---|---|---|---|---|---|
-| `13:30–14:40` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | `Win+2` → `Bảng giá bán` → chọn `Bảng giá nhà hàng` → tab `Điều kiện áp dụng` → toolbar grid bấm `Add` → tại `Tạo variant mới` nhập code `PV-VIP-UUDAI`, tên `Giá ưu đãi VIP`, giữ `Cả ngày`, `Mọi ngày`, bỏ `Mọi khu`, tick `Khu VIP`, bật `Đang dùng` → `Lưu` → tab `Chi tiết giá` → tìm `CB_TRUA_VAN_PHONG` → tại cột `PV-VIP-UUDAI` nhập `159000` → `Lưu giá (1)`. | “Em tạo variant giá PV-VIP-UUDAI cho Khu VIP và gán Set cơm trưa văn phòng giá một trăm năm mươi chín nghìn đồng. Variant cho phép cùng một món có giá theo bối cảnh mà không nhân bản master item.” | Variant `PV-VIP-UUDAI` active cho `Khu VIP`; `CB_TRUA_VAN_PHONG` có giá `159.000đ` trong variant. | Nếu mã đã tồn tại, dừng luồng cấu hình và mở snapshot dự phòng; không sửa đối tượng cũ không rõ nguồn. |
+| `13:30–14:40` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | `Win+2` → `Bảng giá bán` → chọn `Bảng giá niêm yết nhà hàng` → tab `Điều kiện áp dụng` → toolbar grid bấm `Add` → tại `Tạo variant mới` nhập code `PV-VIP-UUDAI`, tên `Giá ưu đãi VIP`, giữ `Cả ngày`, `Mọi ngày`, bỏ `Mọi khu`, tick `Khu VIP`, bật `Đang dùng` → `Lưu` → tab `Chi tiết giá` → tìm `CB_TRUA_VAN_PHONG` → tại cột `PV-VIP-UUDAI` nhập `159000` → `Lưu giá (1)`. | “Em tạo variant giá PV-VIP-UUDAI cho Khu VIP và gán Set cơm trưa văn phòng giá một trăm năm mươi chín nghìn đồng. Variant cho phép cùng một món có giá theo bối cảnh mà không nhân bản master item.” | Variant `PV-VIP-UUDAI` active cho `Khu VIP`; `CB_TRUA_VAN_PHONG` có giá `159.000đ` trong variant. | Nếu mã đã tồn tại, dừng luồng cấu hình và mở snapshot dự phòng; không sửa đối tượng cũ không rõ nguồn. |
 | `14:40–15:50` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Bảng giá bán` → mở `Loại lựa chọn` → `Tạo mới` → nhập tên `Chọn nước dùng kèm`, `Min = 1`, `Max = 1`, bật `Kích hoạt` → bấm grid `Update` → chọn dòng vừa tạo → `Thêm dòng` → chọn `Coca-Cola lon`; lặp lại `Thêm dòng` → chọn `Pepsi lon` → `Lưu modifier`. | “Loại lựa chọn Chọn nước dùng kèm bắt buộc khách chọn đúng một phương án. Em thêm Coca-Cola lon và Pepsi lon để POS kiểm tra ràng buộc lựa chọn ngay khi gọi Set.” | Loại lựa chọn active, Min/Max `1/1`, có đúng hai modifier Coca-Cola lon và Pepsi lon. | Nếu grid chưa lưu header, bấm `Update` trước khi thêm modifier; không tạo dòng tên khác. |
 | `15:50–17:10` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Loại lựa chọn` → mở `Set Menu` → tab `Chưa cấu hình` → tìm `CB_TRUA_VAN_PHONG` → chọn dòng → tick `Là Set Menu` → `Thêm component` → chọn `Cơm gà xối mỡ` → đặt `SL = 1`, tick `Cố định` → `Đính kèm` → double-click `Chọn nước dùng kèm` → bấm `Lưu`. | “Em biến item hiện có thành Set Menu, thêm Cơm gà xối mỡ là component cố định và đính kèm lựa chọn nước dùng. Container Set cơm trưa văn phòng không có trạm bếp; chỉ component Cơm gà xối mỡ route tới Bếp Nóng 2 khi được gửi.” | Toast `Đã lưu Set Menu`; một component cố định và một loại lựa chọn đính kèm; container vẫn `Trạm bếp = (Không)`. | Nếu component tự trỏ sai station, không sửa tại đây; dừng trước bước POS và mở cấu hình item để chỉ ra lỗi. |
 | `17:10–18:15` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Set Menu` → `Chính sách giảm giá` → `Tạo mới` → nhập mã `UUDAI_VIP5`, tên `Ưu đãi khách VIP 5%`, loại `Bill ≥ X → giảm`, cách áp dụng `Thu ngân tự chọn`, bật `Kích hoạt` → `Thêm dòng` → `Ngưỡng bill = 100000`, `Khu vực = Khu VIP`, `Loại giảm = Phần trăm`, `Giá trị = 5` → `Lưu`. | “Em tạo UUDAI_VIP5 giảm năm phần trăm cho hóa đơn từ một trăm nghìn tại Khu VIP. Chính sách này là thủ công, nên thu ngân phải chủ động chọn thay vì hệ thống tự áp dụng.” | Chính sách active, manual, khu `Khu VIP`, ngưỡng `100.000đ`, giảm `5%`. | Nếu điều kiện chưa hiện, bấm `Thêm dòng`; không đổi thành `Tự áp dụng`. |
