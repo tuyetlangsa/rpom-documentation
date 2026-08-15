@@ -1,0 +1,64 @@
+%%{init: {'theme':'base','themeVariables':{'clusterBkg':'#ffffff','clusterBorder':'#555555','lineColor':'#333333','primaryColor':'#ffffff','primaryBorderColor':'#333333','primaryTextColor':'#000000','fontFamily':'Helvetica,Arial,sans-serif','fontSize':'15px'}}}%%
+
+flowchart LR
+  subgraph APP["Rpom.Application — use-case packages"]
+    direction LR
+    subgraph AppSales["Sales & Cashier"]
+      direction TB
+      AppSales_Cashier["Cashier"]
+      AppSales_Tickets["Tickets"]
+      AppSales_Payments["Payments"]
+      AppSales_CashDrawers["CashDrawers"]
+      AppSales_CashDocuments["CashDocuments"]
+      AppSales_Reservation["Reservation"]
+      AppSales_Tables["Tables"]
+      AppSales_Operations["Operations"]
+    end
+    subgraph AppKitchen["Kitchen & Devices"]
+      direction TB
+      AppKitchen_Kitchen["Kitchen"]
+      AppKitchen_KitchenStations["KitchenStations"]
+      AppKitchen_EInvoicing["EInvoicing"]
+      AppKitchen_Printing["Printing"]
+      AppKitchen_Devices["Devices"]
+      AppKitchen_CustomerDisplays["CustomerDisplays"]
+      AppKitchen_PosTerminals["PosTerminals"]
+    end
+    subgraph AppCatalog["Catalog & Pricing"]
+      direction TB
+      AppCatalog_Items["Items"]
+      AppCatalog_Categories["Categories"]
+      AppCatalog_ChoiceCategories["ChoiceCategories"]
+      AppCatalog_SetMenus["SetMenus"]
+      AppCatalog_Uoms["Uoms"]
+      AppCatalog_PriceTables["PriceTables"]
+      AppCatalog_PriceEntries["PriceEntries"]
+      AppCatalog_PriceVariants["PriceVariants"]
+      AppCatalog_DiscountPolicies["DiscountPolicies"]
+      AppCatalog_Inventory["Inventory"]
+      AppCatalog_Areas["Areas"]
+      AppCatalog_Counters["Counters"]
+      AppCatalog_CancellationReasons["CancellationReasons"]
+    end
+    subgraph AppStaff["Workforce"]
+      direction TB
+      AppStaff_Shifts["Shifts"]
+      AppStaff_Schedules["Schedules"]
+      AppStaff_ScheduleTemplates["ScheduleTemplates"]
+      AppStaff_Scheduling["Scheduling"]
+      AppStaff_SwapRequests["SwapRequests"]
+    end
+    subgraph AppPlatform["Platform"]
+      direction TB
+      AppPlatform_Access["Access"]
+      AppPlatform_Configuration["Configuration"]
+      AppPlatform_Reports["Reports"]
+      AppPlatform_Lookups["Lookups"]
+      AppPlatform_Sync["Sync"]
+      AppPlatform_Upload["Upload"]
+      AppPlatform_Ai["Ai"]
+      AppPlatform_Abstraction["Abstraction"]
+    end
+  end
+  classDef pkg fill:#ffffff,stroke:#333333,stroke-width:1px,color:#000000;
+  class AppSales_Cashier,AppSales_Tickets,AppSales_Payments,AppSales_CashDrawers,AppSales_CashDocuments,AppSales_Reservation,AppSales_Tables,AppSales_Operations,AppKitchen_Kitchen,AppKitchen_KitchenStations,AppKitchen_EInvoicing,AppKitchen_Printing,AppKitchen_Devices,AppKitchen_CustomerDisplays,AppKitchen_PosTerminals,AppCatalog_Items,AppCatalog_Categories,AppCatalog_ChoiceCategories,AppCatalog_SetMenus,AppCatalog_Uoms,AppCatalog_PriceTables,AppCatalog_PriceEntries,AppCatalog_PriceVariants,AppCatalog_DiscountPolicies,AppCatalog_Inventory,AppCatalog_Areas,AppCatalog_Counters,AppCatalog_CancellationReasons,AppStaff_Shifts,AppStaff_Schedules,AppStaff_ScheduleTemplates,AppStaff_Scheduling,AppStaff_SwapRequests,AppPlatform_Access,AppPlatform_Configuration,AppPlatform_Reports,AppPlatform_Lookups,AppPlatform_Sync,AppPlatform_Upload,AppPlatform_Ai,AppPlatform_Abstraction pkg;

@@ -1,5 +1,7 @@
 # Printing & Devices
 
+> **Source-code verified**: 2026-08-15
+
 ## 1. Overview
 
 The Printing & Devices feature covers three tightly integrated subsystems:
@@ -9,8 +11,6 @@ The Printing & Devices feature covers three tightly integrated subsystems:
 | **Printing** | Physical receipt/kitchen-slip printing via a queue-based architecture. A Windows Print Service polls pending jobs, fetches print data, binds it into a `.repx` template shipped on disk with the service, and sends it to the Windows spooler. |
 | **POS Terminal** | Register POS client machines, heartbeat tracking, activate/deactivate. |
 | **Customer Display** | Register customer-facing screens (1:1 bound to a POS terminal), token activation, polling for QR/payment state, idle media display. |
-
-The **device status** (`GetDeviceStatus`) provides a unified monitoring dashboard for Owner/Manager.
 
 All three subsystems are managed from the **ERP back-office** (NextERP), with some runtime flows exposed to the POS (print trigger, print config at cashier and KDS) and the guest-facing customer display.
 
@@ -37,7 +37,7 @@ File: `Rpom-backend/src/Rpom.Domain/Operations/Printer.cs`
 | Field | Type | Notes |
 |---|---|---|
 | `Id` | int | PK |
-| `Code` | string(20) | Unique; auto-derived from PrinterName (truncated to 20) |
+| `Code` | string(20) | Auto-derived from PrinterName (truncated to 20). **Not** globally unique — see scoped indexes below |
 | `Name` | string(100) | Display name |
 | `Type` | string(20) | `KITCHEN` OR `CASHIER` (see PrinterType.cs) |
 | `KitchenStationId` | int? | FK to KitchenStation. Set when Type=KITCHEN, NULL when CASHIER |
@@ -62,11 +62,14 @@ CONSTRAINT ck_printer_type CHECK (type IN ('KITCHEN', 'CASHIER'))
 
 This is enforced at the application layer in handler code, not via DB check constraint (the columns are nullable, so a CHECK with `(counter_id IS NOT NULL) <> (kitchen_station_id IS NOT NULL)` cannot be added because both CAN be NULL for an old/untyped printer — currently handled in `RegisterPrinters` handler which determines type from which scope parameter is passed).
 
-**Indexes**:
-- `Code` unique — PrinterConfiguration.cs line 27
-- `Type` — line 28
-- `KitchenStationId` — line 29
-- `CounterId` — line 30
+**Indexes** (PrinterConfiguration.cs):
+- `(CounterId, PrinterName)` unique filtered — `ux_printer_counter_name` WHERE `counter_id IS NOT NULL AND printer_name IS NOT NULL` (line 30-34)
+- `(KitchenStationId, PrinterName)` unique filtered — `ux_printer_station_name` WHERE `kitchen_station_id IS NOT NULL AND printer_name IS NOT NULL` (line 36-40)
+- `Type` — line 42
+- `KitchenStationId` — line 43
+- `CounterId` — line 44
+
+**Uniqueness scoped to (scope, printer name)** (changed 2026-08-13, commit `bf82a66`): Printer identity is `(scope, PrinterName)`, not `Code`. The old global unique on `Code` rejected two legitimate scenarios: the same printer name seen by both a counter and a kitchen PC, and two different printers whose names share a 20-char prefix (truncated `Code` collision). `RegisterPrinters` saves a whole scope in one call, so either collision failed the entire registration and left the station with no printers at all. The new filtered unique indexes enforce that within a scope (counter or kitchen station), each `PrinterName` is unique — which is what the domain actually requires.
 
 ### 2.2 PrintType (enum constants)
 
@@ -567,8 +570,8 @@ The combined close-then-print endpoint described in §13.5 no longer exists — 
 
 **Config panels** — one component, `src/components/PrintConfigPanel/PrintConfigPanel.tsx`, serves both scopes (`counterId` or `kitchenStationId` prop, mutually exclusive), listing that scope's registered printers via `listCounterPrinters`/`listKitchenStationPrinters` and saving a printer per print type via `savePrintConfig`.
 
-- **Cashier** — mounted on the clock-in screen, not the payment screen (`ClockInPanel.tsx:744-754`, route `/vao-ca`). Trigger button "Máy in" (`ClockInPanel.tsx:553-562`) is shown only when a counter is selected and the module isn't Kitchen. Configures `KIEM_MON`, `TAM_TINH`, `KET_THUC`.
-  **Why `/vao-ca` and not the payment screen**: this was a deliberate departure from the original plan. Printer mapping is per-station setup done once, not a per-transaction action, and the payment screen is unreachable without an active ticket — a cashier could not configure printers at the start of a shift if the panel lived there. The clock-in screen is where a shift begins and where `counterId` is already resolved (`ClockInPanel.tsx:85-86`).
+- **Cashier** — mounted on the floor plan (`FloorMap.tsx`, route `/so-do-ban`), opened by a printer icon in the page header next to "Tải lại". Rendered only when `!isOrderStaffApp && counterId != null`, so the Order persona sharing this page never sees it. Configures `KIEM_MON`, `TAM_TINH`, `KET_THUC`.
+  **Why the floor plan** (moved here 2026-08-13; previously `/vao-ca`, and before that planned for the payment screen): printer mapping is counter setup, not shift bookkeeping and not a per-transaction action. The payment screen is unreachable without an active ticket, and the clock-in screen is passed through once at the start of a shift — a cashier whose printer breaks mid-shift had to clock out and back in to reach the panel. The floor plan is the cashier's home screen, always reachable, and already resolves `counterId` for its own data loading.
 - **KDS** — mounted in the kitchen header (`KitchenHeader.tsx:195-201`). Trigger button is rendered only when a kitchen station is selected (`KitchenHeader.tsx:110-120`, `station ? (...) : null`). Configures `BEP` only.
 
 **Known gap**: the backend has no endpoint that reads `PrintConfig` back, so neither panel can show which printer is currently assigned — the printer `<select>` starts empty every time the panel opens, even if a mapping was already saved (documented in the component's own doc comment, `PrintConfigPanel.tsx:22-29`). A `GET /api/cashier/print-config` would fix it; it's a follow-up, not a bug to fix now.
@@ -602,7 +605,6 @@ The `DeviceToken` is a one-time secret embedded in the POS client software (prov
 
 `LastSeenAt` serves as the heartbeat indicator. It is updated:
 - When the terminal initiates a QR payment (creates a `TicketPaymentDetail` with `PosTerminalId`)
-- The `GetDeviceStatus` endpoint uses `LastSeenAt` vs. the configurable threshold to compute `IsOnline`
 
 There is no dedicated heartbeat endpoint. The heartbeat is piggybacked on operational actions the terminal performs.
 
@@ -714,43 +716,6 @@ This is the core runtime endpoint. The customer display polls this every ~2-3 se
 
 ---
 
-## 9. Sub-feature: Device Monitoring
-
-### 9.1 GetDeviceStatus
-
-**Endpoint (ERP)**: `GET /api/devices/status?counterId=`
-**Handler**: `GetDeviceStatus.cs`
-
-Returns a unified dashboard of all POS terminals and customer displays with online/offline status.
-
-**Response**:
-```json
-{
-  "onlineThresholdSeconds": 120,
-  "terminals": [
-    {
-      "id": 1, "counterId": 1, "counterName": "Quay 1", "name": "May POS A",
-      "isActive": true, "hasDisplay": true,
-      "lastSeenAt": "2026-07-05T10:30:00Z", "isOnline": true
-    }
-  ],
-  "displays": [
-    {
-      "id": 1, "posTerminalId": 1, "posTerminalName": "May POS A",
-      "counterId": 1, "counterName": "Quay 1", "name": "Man hinh khach quay 1",
-      "isActive": true, "isActivated": true,
-      "lastSeenAt": "2026-07-05T10:30:05Z", "isOnline": true
-    }
-  ]
-}
-```
-
-**Online computation**: `IsOnline = now - LastSeenAt <= onlineThresholdSeconds`. The threshold is read from config key `device.online_threshold_seconds` (default 120, ConfigCodes.cs line 32).
-
-Scanario note: the terminal's `LastSeenAt` is only updated during QR payment operations, not on every user action. A terminal may show as offline even while it is actively serving cash transactions. The display's `LastSeenAt` is more reliable (updated every poll cycle).
-
----
-
 ## 10. Permissions
 
 Defined in `Permissions.cs` (lines 85-91):
@@ -762,8 +727,6 @@ Defined in `Permissions.cs` (lines 85-91):
 | `PrintServiceAccess` | `print:service_access` | Print Service (service account) | All `System/Printing` endpoints (register printers, poll jobs, fetch data, report status) |
 
 There is no `print:template_manage` permission anymore — the ERP template-management endpoints it gated were deleted along with the `PrintTemplate` subsystem (§5).
-
-Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 
 ---
 
@@ -794,9 +757,11 @@ Device monitoring (`GetDeviceStatus`) uses `master_data:view` permission.
 requires `config:view`, a Manager/Owner permission, and returns all 69 config rows — including
 `azure_openai.api_key`, `einvoice.password` and `email.smtp_password`. Granting a cashier `config:view` just
 so the POS can read one boolean (`autoCloseOnFullPayment`) would expose every secret in the table. This
-endpoint returns only `{ "autoCloseOnFullPayment": false }` and reuses `print:config_manage` — cashiers
+endpoint returns only `{ "autoCloseOnFullPayment": false, "autoPrintOnClose": true }` and reuses `print:config_manage` — cashiers
 already hold it for the printer picker (§4.1), and this serves the same screen family. New POS-facing flags
 belong in this response going forward, not in a widened `/api/configs`.
+
+**Response** (2026-08-10, commit `7e816f8`): `autoPrintOnClose` was added to the response so the POS can hide the “In kết thúc” button when `print.auto_print_on_close` is on (CloseTicket already enqueues the final bill). A missing config row reads as **off** (matching `CloseTicket.cs:238-240`, which compares `FirstOrDefault() == "true"`). Reading it as on would hide the button for a ticket that nothing ever prints.
 
 ### 11.3 POS Terminals — ERP
 
@@ -824,12 +789,6 @@ belong in this response going forward, not in a widened `/api/configs`.
 |---|---|---|---|
 | POST | `/api/customer-display/activate` | `ActivateCustomerDisplay` | `ActivateCustomerDisplayEndpoint.cs` |
 | POST | `/api/customer-display/poll` | `PollCustomerDisplayState` | `PollCustomerDisplayStateEndpoint.cs` |
-
-### 11.6 Device Monitoring — ERP
-
-| Method | Route | Permission | Handler | File |
-|---|---|---|---|---|
-| GET | `/api/devices/status?counterId=` | `master_data:view` | `GetDeviceStatus` | `GetDeviceStatusEndpoint.cs` |
 
 ---
 

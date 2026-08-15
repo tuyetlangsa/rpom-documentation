@@ -1,6 +1,6 @@
 # 01 — Access & Authorization
 
-> **Source-code verified 2026-07-05.** Every claim traces to a specific file:line.
+> **Source-code verified 2026-08-15.** Every claim traces to a specific file:line.
 
 ## 1. Overview
 
@@ -87,8 +87,8 @@ UI grouping of related permissions. No runtime auth participation.
 | `Description` | `string?` | nullable | — | `PermissionGroup.cs:17` |
 | `DisplayOrder` | `short` | NOT NULL | Sort order | `PermissionGroup.cs:18` |
 
-Groups seeded (from `Rpom.Infrastructure/Database/Seeding/AccessSeeder.cs:50-59`):
-`Common`(10), `Master Data`(20), `POS Operations`(30), `Kitchen Display`(40), `Cashier`(50), `Reporting`(60), `AI Assistant`(70), `Access Control`(80)
+Groups seeded (from `Rpom.Infrastructure/Database/Seeding/Essential/AccessSeeder.cs:43-54`):
+`Common`(10), `Master Data`(20), `Inventory`(25), `POS Operations`(30), `Kitchen Display`(40), `Cashier`(50), `Reporting`(60), `AI Assistant`(70), `Access Control`(80)
 
 ### 2.5 StaffAccountPermission
 
@@ -175,7 +175,7 @@ THE page-access assignment table. Direct M:N account ↔ page.
 
 Every operational endpoint across all personas (Cashier, Order, Kitchen, ERP) gate with `.RequireAuthorization()`. The permission code is used as the policy name, dynamically resolved by `PermissionAuthorizationPolicyProvider` into a `PermissionRequirement` (`Rpom.Infrastructure/Authorization/PermissionAuthorizationHandler.cs:8-21`).
 
-All permissions defined in the system (`Rpom.Application/Access/Permissions.cs:17-134`):
+All permissions defined in the system (`Rpom.Application/Access/Permissions.cs:17-158`):
 
 #### Common
 
@@ -204,6 +204,7 @@ All permissions defined in the system (`Rpom.Application/Access/Permissions.cs:1
 | `OrderSendKitchen` | `order:send_kitchen` | SendOrder |
 | `OrderItemCancelPending` | `order_item:cancel_pending` | CancelOrderItem |
 | `OrderItemRefundLine` | `order_item:refund_line` | AddRefundLine |
+| `OrderItemRush` | `order_item:rush` | RushOrderItem |
 | `ReservationView` | `reservation:view` | Reservation list/detail endpoints |
 | `ReservationCreate` | `reservation:create` | CreateReservation |
 | `ReservationSeat` | `reservation:seat` | SeatReservation |
@@ -256,6 +257,13 @@ All permissions defined in the system (`Rpom.Application/Access/Permissions.cs:1
 | `PrintTrigger` | `print:trigger` | EnqueuePrintJob |
 | `PrintConfigManage` | `print:config_manage` | Print config management endpoints |
 | `PrintServiceAccess` | `print:service_access` | Print Service service-account scope (poll jobs, post status, sync, register) |
+
+#### Inventory — Manager/Owner
+
+| Permission constant | Code string | Used on |
+|---|---|---|
+| `InventoryView` | `inventory:view` | Stock dashboard, stock movement list endpoints |
+| `InventoryManage` | `inventory:manage` | CreateStockMovement |
 
 #### Reporting — Manager/Owner
 
@@ -467,6 +475,55 @@ nowhere to appear.
    - Sets `PasswordHash = passwordHasher.Hash(newPassword)` (`ResetPassword.cs:43`).
    - Writes AuditLog "RESET_PASSWORD" (`ResetPassword.cs:47-56`).
    - Returns 204 No Content (`ResetPasswordEndpoint.cs:18`).
+
+### 4.8 Role Defaults (Canonical Templates)
+
+Two static dictionaries define the "Apply role default" templates used when creating accounts or resetting their grants:
+
+| Dictionary | Source | Purpose |
+|---|---|---|
+| `RolePermissionDefaults.ByRole` | `Rpom.Application/Access/RolePermissionDefaults.cs` | Maps each system role code → list of permission codes to pre-check |
+| `RolePageDefaults.ByRole` | `Rpom.Application/Access/RolePageDefaults.cs` | Maps each system role code → list of page codes to pre-check |
+
+**Lookup**: `RolePermissionDefaults.ForRole(roleCode)` and `RolePageDefaults.ForRole(roleCode)` return the template or an empty list for unknown roles.
+
+**Owner + AdminVendor**: receive `Permissions.All` / `Pages.All` (every code in the catalog). These are full-access roles.
+
+**Usage**:
+- **Bootstrap seeder** (`BootstrapStaffSeeder.cs:72-73`): each bootstrap account is created with the permission/page defaults for its role.
+- **"Apply role default" button** in NextERP WinStaffAccount: FE calls `GET /api/access/role-permission-defaults/{roleCode}` (handler `GetRolePermissionDefault.cs:12-18`) and `GET /api/access/role-page-defaults/{roleCode}` (handler `GetRolePageDefault.cs:12-18`), then pre-checks the returned codes in the UI before the user saves.
+- **Owner auto-sync on restart** (`AccessSeeder`): the bootstrap Owner account is granted every newly added permission and page on app startup — compare-and-insert pattern, idempotent. This prevents accidental lock-out from new features.
+
+These dictionaries are NOT runtime gates — they are templates. Effective grants always come from `StaffAccountPermission` / `StaffAccountPageAccess` rows.
+
+### 4.9 Bootstrap Account Roster
+
+`BootstrapStaffSeeder` (`Rpom.Infrastructure/Database/Seeding/Essential/BootstrapStaffSeeder.cs`) creates a fixed set of demo accounts **once** on first startup. An existing username is a strict no-op: profile, password, role, permissions, and page access are never synchronized on subsequent runs.
+
+| Username | FullName | Role | Default password |
+|---|---|---|---|
+| `owner` | Chủ nhà hàng | OWNER | `123` |
+| `admin` | Quản trị hệ thống | ADMIN_VENDOR | `123` |
+| `manager01` | Nguyễn Minh Quân | MANAGER | `123` |
+| `manager02` | Trần Thu Hà | MANAGER | `123` |
+| `cashier01` | Lê Thảo Nguyên | CASHIER | `123` |
+| `cashier02` | Phạm Ngọc Mai | CASHIER | `123` |
+| `order01` | Nguyễn Hoàng Nam | ORDER_STAFF | `123` |
+| `order02` | Trần Khánh Linh | ORDER_STAFF | `123` |
+| `kitchen01` | Võ Đức Anh | KITCHEN_STAFF | `123` |
+| `kitchen02` | Đặng Minh Khoa | KITCHEN_STAFF | `123` |
+
+**Seeding behavior**:
+1. Each account is checked by `Username` (case-insensitive). If it already exists → skip entirely (no profile sync).
+2. Password is BCrypt-hashed with the same `IPasswordHasher` used in the login flow.
+3. Permissions and page access are seeded from `RolePermissionDefaults.ForRole()` and `RolePageDefaults.ForRole()` — the same templates exposed to the "Apply role default" button.
+4. `EnsureCodesExist()` validates that every code referenced by the role defaults actually exists in the Permission/Page catalogs. Missing codes throw `InvalidOperationException` at startup.
+
+**Seeding tiers** (from `SeedOptions.cs` + `SeedExecutionPolicy.cs`):
+- **Essential** (always runs): `AccessSeeder` (catalogs + role labels), `ConfigValueSeeder`, `PrintServiceAccountSeeder`.
+- **Bootstrap** (always runs after Essential): `BootstrapStaffSeeder` — the 10-account roster above.
+- **Presentation** (opt-in via `Seed:PresentationBaseline=true`): `PresentationBaselineSeeder` and children — restaurant layout, menu, pricing.
+- **Demo** (opt-in via `Seed:Demo=true`, forbidden in Production): `DemoStaffSeeder` — additional demo accounts beyond the bootstrap roster.
 
 ## 5. Validation Rules
 
@@ -741,4 +798,6 @@ Source: `AccessSeeder.cs:421-447` ("Idempotent permission sync — grants every 
 - **Design-history specs**:
   - `docs/superpowers/specs/2026-06-27-erp-reporting-ui-design.md` (NextERP UI layout)
   - `docs/superpowers/plans/2026-06-27-erp-reporting-ui-implementation.md`
-- **Seed data**: `Rpom.Infrastructure/Database/Seeding/AccessSeeder.cs` (full catalog of permissions, pages, modules, roles, bootstrap Owner)
+- **Seed data**: `Rpom.Infrastructure/Database/Seeding/Essential/AccessSeeder.cs` (full catalog of permissions, pages, modules, roles)
+- **Bootstrap staff**: `Rpom.Infrastructure/Database/Seeding/Essential/BootstrapStaffSeeder.cs` (create-once demo roster)
+- **Role defaults**: `Rpom.Application/Access/RolePermissionDefaults.cs`, `Rpom.Application/Access/RolePageDefaults.cs`

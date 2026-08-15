@@ -1,0 +1,56 @@
+%%{init: {'theme':'base','themeVariables':{'clusterBkg':'#ffffff','clusterBorder':'#555555','lineColor':'#333333','primaryColor':'#ffffff','primaryBorderColor':'#333333','primaryTextColor':'#000000','fontFamily':'Helvetica,Arial,sans-serif','fontSize':'15px'}}}%%
+
+flowchart LR
+  subgraph BE["Backend — hosts, adapters, domain"]
+    direction LR
+    subgraph HOST["Rpom.Api — Endpoints (theo persona)"]
+      ep_Cashier["Cashier"]
+      ep_Erp["Erp"]
+      ep_Kitchen["Kitchen"]
+      ep_System["System"]
+      ep_Guest["Guest"]
+    end
+    subgraph WRK["Rpom.Worker"]
+      wk_QuartzJobs["Quartz Jobs"]
+      wk_OutboxDispatch["Outbox Dispatch"]
+    end
+    subgraph INF["Rpom.Infrastructure"]
+      inf_Database["Database"]
+      inf_Authentication["Authentication"]
+      inf_Authorization["Authorization"]
+      inf_EInvoicing["EInvoicing"]
+      inf_Payments["Payments"]
+      inf_Pricing["Pricing"]
+      inf_Kitchen["Kitchen"]
+      inf_Inventory["Inventory"]
+      inf_Tables["Tables"]
+      inf_Scheduling["Scheduling"]
+      inf_Configuration["Configuration"]
+      inf_Versioning["Versioning"]
+      inf_Outbox["Outbox"]
+      inf_Email["Email"]
+      inf_Export["Export"]
+      inf_Upload["Upload"]
+      inf_Ai["Ai"]
+      inf_User["User"]
+      inf_Clock["Clock"]
+      inf_Serialization["Serialization"]
+    end
+    subgraph DOM["Rpom.Domain"]
+      dom_Access["Access"]
+      dom_Ai["Ai"]
+      dom_Audit["Audit"]
+      dom_Common["Common"]
+      dom_Configuration["Configuration"]
+      dom_Documents["Documents"]
+      dom_Inventory["Inventory"]
+      dom_Menu["Menu"]
+      dom_Operations["Operations"]
+      dom_Reservation["Reservation"]
+      dom_Restaurant["Restaurant"]
+      dom_Sales["Sales"]
+      dom_Scheduling["Scheduling"]
+    end
+  end
+  classDef pkg fill:#ffffff,stroke:#333333,stroke-width:1px,color:#000000;
+  class ep_Cashier,ep_Erp,ep_Kitchen,ep_System,ep_Guest,wk_QuartzJobs,wk_OutboxDispatch,inf_Database,inf_Authentication,inf_Authorization,inf_EInvoicing,inf_Payments,inf_Pricing,inf_Kitchen,inf_Inventory,inf_Tables,inf_Scheduling,inf_Configuration,inf_Versioning,inf_Outbox,inf_Email,inf_Export,inf_Upload,inf_Ai,inf_User,inf_Clock,inf_Serialization,dom_Access,dom_Ai,dom_Audit,dom_Common,dom_Configuration,dom_Documents,dom_Inventory,dom_Menu,dom_Operations,dom_Reservation,dom_Restaurant,dom_Sales,dom_Scheduling pkg;

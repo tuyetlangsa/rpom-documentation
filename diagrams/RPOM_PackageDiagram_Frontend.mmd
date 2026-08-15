@@ -1,0 +1,69 @@
+%%{init: {'theme':'base','themeVariables':{'clusterBkg':'#ffffff','clusterBorder':'#555555','lineColor':'#333333','primaryColor':'#ffffff','primaryBorderColor':'#333333','primaryTextColor':'#000000','fontFamily':'Helvetica,Arial,sans-serif','fontSize':'15px'}}}%%
+
+flowchart LR
+  subgraph FE["Frontend — Operations Management System (src/)"]
+    direction LR
+    subgraph PG1["pages — Thu ngân"]
+      PG1_TableMapPage["TableMapPage"]
+      PG1_MenuOrderPage["MenuOrderPage"]
+      PG1_TicketListPage["TicketListPage"]
+      PG1_EInvoiceListPage["EInvoiceListPage"]
+      PG1_CashDocumentPage["CashDocumentPage"]
+      PG1_ReservationPage["ReservationPage"]
+      PG1_ClockInPage["ClockInPage"]
+    end
+    subgraph PG2["pages — Phục vụ bàn / Bếp / Chung"]
+      PG2_OrderPhieuPage["OrderPhieuPage"]
+      PG2_OrderBillPage["OrderBillPage"]
+      PG2_KitchenPage["KitchenPage"]
+      PG2_LoginPage["LoginPage"]
+      PG2_ModuleSelectionPage["ModuleSelectionPage"]
+      PG2_PosTerminalSetupPage["PosTerminalSetupPage"]
+      PG2_CustomerDisplay["CustomerDisplay"]
+      PG2_HomePage["HomePage"]
+      PG2_ForbiddenPage["ForbiddenPage"]
+    end
+    subgraph SV1["services — lõi"]
+      SV1_api["api"]
+      SV1_authService["authService"]
+      SV1_accessService["accessService"]
+      SV1_syncVersionService["syncVersionService"]
+      SV1_formatError["formatError"]
+      SV1_notify["notify"]
+    end
+    subgraph SV2["services — bán hàng"]
+      SV2_cashierTicketService["cashierTicketService"]
+      SV2_cashierMenuService["cashierMenuService"]
+      SV2_floorPlanService["floorPlanService"]
+      SV2_tableService["tableService"]
+      SV2_reservationService["reservationService"]
+      SV2_cashDrawerService["cashDrawerService"]
+      SV2_cashDocumentService["cashDocumentService"]
+      SV2_einvoiceService["einvoiceService"]
+      SV2_discountPolicyService["discountPolicyService"]
+      SV2_mapTicketDetail["mapTicketDetail"]
+    end
+    subgraph SV3["services — bếp / thiết bị / danh mục"]
+      SV3_kitchenService["kitchenService"]
+      SV3_printService["printService"]
+      SV3_posTerminalService["posTerminalService"]
+      SV3_customerDisplayService["customerDisplayService"]
+      SV3_notificationService["notificationService"]
+      SV3_itemService["itemService"]
+      SV3_areaService["areaService"]
+      SV3_lookupService["lookupService"]
+    end
+    subgraph SH["shared — hạ tầng UI"]
+      SH_components["components"]
+      SH_layouts["layouts"]
+      SH_context["context"]
+      SH_hooks["hooks"]
+      SH_store["store"]
+      SH_utils["utils"]
+      SH_types["types"]
+      SH_constants["constants"]
+      SH_config["config"]
+    end
+  end
+  classDef pkg fill:#ffffff,stroke:#333333,stroke-width:1px,color:#000000;
+  class PG1_TableMapPage,PG1_MenuOrderPage,PG1_TicketListPage,PG1_EInvoiceListPage,PG1_CashDocumentPage,PG1_ReservationPage,PG1_ClockInPage,PG2_OrderPhieuPage,PG2_OrderBillPage,PG2_KitchenPage,PG2_LoginPage,PG2_ModuleSelectionPage,PG2_PosTerminalSetupPage,PG2_CustomerDisplay,PG2_HomePage,PG2_ForbiddenPage,SV1_api,SV1_authService,SV1_accessService,SV1_syncVersionService,SV1_formatError,SV1_notify,SV2_cashierTicketService,SV2_cashierMenuService,SV2_floorPlanService,SV2_tableService,SV2_reservationService,SV2_cashDrawerService,SV2_cashDocumentService,SV2_einvoiceService,SV2_discountPolicyService,SV2_mapTicketDetail,SV3_kitchenService,SV3_printService,SV3_posTerminalService,SV3_customerDisplayService,SV3_notificationService,SV3_itemService,SV3_areaService,SV3_lookupService,SH_components,SH_layouts,SH_context,SH_hooks,SH_store,SH_utils,SH_types,SH_constants,SH_config pkg;

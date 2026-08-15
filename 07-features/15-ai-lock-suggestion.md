@@ -2,7 +2,8 @@
 
 **Feature code:** AI_LOCK_SUGGESTION
 **Area:** I — AI Operations (revenue optimization layer on top of Inventory + Kitchen)
-**Status:** Implemented — OR (operations-research) layer complete and tested; LLM advisor is a stub (`NullLockSuggestionAdvisor`); config rows not yet seeded (feature ships disabled by default). See §7.
+**Status:** Implemented — OR layer complete and tested; LLM advisor operational (`LockSuggestionAdvisor` against Azure OpenAI, with `NullLockSuggestionAdvisor` as degraded fallback); KDS review UI live on the Menu-lock board. Config rows seeded by `ConfigValueSeeder`. Feature ships disabled by default (`enabled=false`). See §15.7, §15.11.
+**Source-code verified:** 2026-08-15.
 
 ---
 
@@ -151,7 +152,7 @@ One row per candidate dish, competing for one `PrimaryIngredientId`: `ValueDensi
 - `InOrRecommendation` (bool) — true for every OR-produced candidate row
 - `InLlmRecommendation` (bool) — true if the LLM kept it (or, with no LLM, defaults to the OR
   plan: `RunLockSuggestionPipeline.cs:176`)
-- `AiReason` — the LLM's per-item justification; null when there's no LLM verdict
+- `AiReason` — the LLM's per-item justification, **written in cook-facing Vietnamese** (no technical jargon: no valueDensity, itemId, materialId, knapsack, projectedGain, usableQty, shortfall — see Rule 5 in §15.7); null when there's no LLM verdict. Baked into the `LockItemArea.Note` as `"AI: {AiReason}"` on approval (`ApproveLockSuggestion.cs:58`)
 - `IsApproved` — the staff's final per-item decision, set at approve/reject time
 
 `✓✓` (OR and LLM agree) / `✓✗` (LLM removed) / `✗✓` (LLM added, from `LlmAdded` ids validated
@@ -168,10 +169,12 @@ read for Owner priorities and restock rhythm. Managed via `GetRestaurantContext`
 
 `AiConversation` / `AiMessage` / `AiToolCallLog` (`src/Rpom.Domain/Ai/AiConversation.cs`,
 `AiMessage.cs`, `AiToolCallLog.cs`) are pre-existing entities from the AI Operations Assistant
-groundwork, reused here rather than adding new tables. `GetLockSuggestionTrace` reads them; since
-the advisor is currently a stub, `AiConversationId` is null on every suggestion produced today, so
-the trace endpoint returns the header with an empty message list (`GetLockSuggestionTrace.cs:69-76`)
-— that is documented as the expected, non-error state (`GetLockSuggestionTrace.cs:9-13`).
+groundwork, reused here rather than adding new tables. `GetLockSuggestionTrace` reads them; when
+the advisor ran (Azure OpenAI configured), `AiConversationId` is non-null and the trace endpoint
+returns the full message list with tool calls. When the advisor was not available (missing config),
+`AiConversationId` is null and the trace returns the header with an empty message list
+(`GetLockSuggestionTrace.cs:69-76`) — that is documented as the expected, non-error state
+(`GetLockSuggestionTrace.cs:9-13`).
 
 ---
 
@@ -204,7 +207,9 @@ Manager/Owner hold `:view` + `:manage` for oversight and the manual run/trace to
   list approves only those specific items (`ApproveLockSuggestion.cs:46-48`).
 - Each approved line goes through `LockItemArea.Command(AllServingAreas: true,
   LockContainingSetMenus: true, Note: "AI: <reason>")` (`ApproveLockSuggestion.cs:53-58`) — never a
-  direct table write.
+  direct table write. The `<reason>` is `item.AiReason`, falling back to `"gợi ý khoá do thiếu nguyên liệu"`
+  when the LLM produced no per-item reason (`ApproveLockSuggestion.cs:58`). This reason text is the
+  cook-facing Vietnamese string the LLM was instructed to write (Rule 5, §15.7) — no internal jargon.
 - A dish already off-sale via an ingredient lock (`Item.LockedByIngredient`,
   `src/Rpom.Application/Kitchen/LockItemArea/LockItemArea.cs:74`) is **treated as success, not
   failure** — the goal (stop selling it) is already met, so the line is marked approved with the
@@ -256,33 +261,94 @@ inert until the config rows above exist and `enabled=true`.
 
 ---
 
-## 15.7. Current state: LLM advisor not implemented
+## 15.7. LLM advisor — implemented (`LockSuggestionAdvisor`)
 
-`ILockSuggestionAdvisor` (`src/Rpom.Application/Ai/LockSuggestions/RunLockSuggestionPipeline/RunLockSuggestionPipeline.cs:252-255`)
-is registered against `NullLockSuggestionAdvisor`
-(`src/Rpom.Infrastructure/Ai/NullLockSuggestionAdvisor.cs`), which unconditionally returns `null`
-and logs that no advisor is configured (`NullLockSuggestionAdvisor.cs:15-21`). Per the contract,
-`null` is the defined "LLM unavailable" case (`RunLockSuggestionPipeline.cs:251`), so this is not a
-crash path — it is the pipeline's designed degraded mode:
+`ILockSuggestionAdvisor` is now registered against `LockSuggestionAdvisor`
+(`src/Rpom.Infrastructure/Ai/LockSuggestionAdvisor.cs`) — a hand-rolled Azure OpenAI
+(Foundry) Chat Completions client. `NullLockSuggestionAdvisor` remains as the degraded
+fallback when Azure OpenAI config is missing.
+
+### 15.7.1. Why hand-rolled, not the SDK
+
+The verified-working resource is a Foundry multi-service domain (`*.services.ai.azure.com`)
+with tool-calling confirmed only against `api-version=2025-01-01-preview`. The
+`Azure.AI.OpenAI` 2.1.0 SDK's `ServiceVersion` enum only offers `V2024_06_01` /
+`V2024_10_21` (reflection-verified: no constructor overload accepts an arbitrary api-version
+string), so the SDK cannot reproduce the exact call shape. Rather than gamble an unverified
+api-version, the class issues the literal verified request: `POST
+{endpoint}/openai/deployments/{deployment}/chat/completions?api-version=2025-01-01-preview`
+with header `api-key` (`LockSuggestionAdvisor.cs:6-18`).
+
+### 15.7.2. Tool loop and timeout
+
+The advisor runs a multi-turn tool loop (`RunToolLoopAsync`) with up to
+`MaxRoundTrips = 8` rounds (`LockSuggestionAdvisor.cs:39`). The overall budget is
+**90 seconds** (`LockSuggestionAdvisor.cs:48-53`), raised from 30s in commit `8e69ef1`
+(2026-08-14). The original 30s was too tight: a real run against gpt-5.1 took 24.8s
+across three round trips, and any prompt growth silently pushed it into
+`TaskCanceledException` — the pipeline would fall back to the bare OR plan with no AI
+review and no item reasons, which was hard to notice. 90s is safe because nothing waits
+on the Quartz path (15-minute cadence); only the manual `run-now` endpoint has a caller.
+
+When the LLM returns non-JSON after the tool loop, the advisor sends one retry with a
+"JSON only" reminder and `allowTools: false` (`LockSuggestionAdvisor.cs:105-114`).
+
+### 15.7.3. System prompt — Rule 5 (cook-facing reasons)
+
+The system prompt (`LockSuggestionAdvisor.cs:209-245`) carries 5 hard rules. Rule 5,
+added in commit `8e69ef1`, is the most impactful for the KDS UX:
+
+> **"reason" của TỪNG MÓN được hiển thị thẳng cho ĐẦU BẾP trên màn hình bếp**, không
+> phải cho kỹ thuật viên. Viết như đang giải thích cho đồng nghiệp trong bếp:
+> - TUYỆT ĐỐI KHÔNG dùng thuật ngữ nội bộ: valueDensity, itemId, materialId,
+>   ingredientId, OR, knapsack, projectedGain, usableQty, requiredQty, shortfall,
+>   keep=true/false.
+> - Gọi món và nguyên liệu bằng TÊN, không bằng mã số.
+> - Nói theo ngôn ngữ nhà hàng: món này tốn nhiều thịt bò mà bán được ít tiền hơn
+>   món khác; món kia nằm trong combo nên khoá sẽ hỏng cả combo.
+> - 1-2 câu, nêu ĐÁNH ĐỔI cụ thể.
+
+The aggregate `reasoning` field is explicitly exempt — it stays evidence-heavy because
+it backs the audit trail, not the kitchen screen.
+
+Before this rule, the model was reusing internal vocabulary from the surrounding prompt
+("valueDensity cao", "không thuộc set/combo"). After: zero rows match the banned-term
+regex.
+
+### 15.7.4. Config codes for the LLM layer
+
+Three new `config_values` codes control the LLM connection (read at runtime, not in the
+repo's appsettings — credentials are never committed):
+
+| Code | Role |
+|---|---|
+| `ai_lock_suggestion.azure_openai_endpoint` | Foundry resource URL |
+| `ai_lock_suggestion.azure_openai_api_key` | API key (never logged) |
+| `ai_lock_suggestion.azure_openai_deployment` | Deployment name (e.g. `gpt-5.1`) |
+
+When any of these is missing/empty, the advisor returns `null` — the pipeline degrades
+to the `NullLockSuggestionAdvisor` path (`LockSuggestionAdvisor.cs:41-46`).
+
+### 15.7.5. Degraded mode (NullLockSuggestionAdvisor)
+
+When Azure OpenAI is not configured, `NullLockSuggestionAdvisor`
+(`src/Rpom.Infrastructure/Ai/NullLockSuggestionAdvisor.cs`) unconditionally returns
+`null`. Per the contract, `null` is the defined "LLM unavailable" case
+(`RunLockSuggestionPipeline.cs:251`), so this is not a crash path:
 
 - Every suggestion ships with `LlmVerdict = null`, i.e. **"chưa qua AI"**.
 - `InLlmRecommendation` defaults to the OR's own candidate set
-  (`RunLockSuggestionPipeline.cs:176`: `llmKept?.Contains(c.ItemId) ?? true`), so `ApproveLockSuggestion`'s
-  default "approve everything the LLM recommended" behaves as "approve everything the OR
-  recommended" until a real advisor exists.
-- `HorizonSource` stays `DEFAULT` (next 06:00) on every suggestion — the `CONTEXT`-derived horizon
-  path (parsing `AiRestaurantContext` for a stated restock time) is only reachable through the LLM
-  step, which never runs.
-- No Azure OpenAI (or any LLM provider) credentials are configured anywhere in this repo — grepping
-  for API keys/endpoints under this feature's config/appsettings turns up nothing beyond the
-  `ai_lock_suggestion.*` config codes described in §15.6, which are gain/threshold numbers, not
-  credentials.
+  (`RunLockSuggestionPipeline.cs:176`), so `ApproveLockSuggestion`'s default behaves as
+  "approve everything the OR recommended".
+- `HorizonSource` stays `DEFAULT` (next 06:00).
 
-Building the real advisor means implementing `ILockSuggestionAdvisor.AdviseAsync` against an LLM
-provider, wiring the 6 read-only tools from the design spec §4
-(`getCurrentSituation`, `getRestaurantContext`, `getUpcomingReservations`, `getIngredientHistory`,
-`getDishDetails`, `getAlternativeDishes`), and populating `AiConversation`/`AiMessage`/`AiToolCallLog`
-per call — none of that exists yet.
+### 15.7.6. Trace linkage
+
+Every advisor run persists a full `AiConversation` / `AiMessage` / `AiToolCallLog` trace
+(`LockSuggestionAdvisor.cs:56-58, 155-168`). `GetLockSuggestionTrace` reads them. When the
+advisor ran, `AiConversationId` is non-null on the suggestion and the trace endpoint
+returns the full message list with tool-call inputs, outputs, latencies, and error
+status.
 
 ---
 
@@ -333,3 +399,89 @@ All tests live under `tests/Rpom.Application.Tests/Ai/`:
 - Auto-lock without human approval — human-in-the-loop via KDS is the design, not a placeholder.
 - Unlock suggestions — this feature is lock-only.
 - A trace-browsing UI — `GetLockSuggestionTrace` is a single read endpoint; a UI is a later phase.
+
+---
+
+## 15.11. KDS review UI (FE — `LockSuggestionPanel` on `MenuLockBoard`)
+
+Source-code verified: 2026-08-15.
+
+### 15.11.1. Placement: on the Menu-lock board, not a separate tab
+
+`LockSuggestionPanel` is rendered inside `MenuLockBoard`
+(`Operations-Management-System-FE/src/pages/KitchenPage/MenuLockBoard.tsx`), directly above
+the item grid. The rationale (from the FE changelog): the lock action is exactly what the
+suggestion proposes, so approving it shows the result immediately on the same board. A
+suggestion appears only a few times per shift — an empty tab would waste space on the
+kitchen screen.
+
+**Source:** `Operations-Management-System-FE/src/pages/KitchenPage/LockSuggestionPanel.tsx`.
+
+### 15.11.2. Banner
+
+When a `READY` suggestion exists (`GET /api/kitchen/lock-suggestions/pending`, newest first),
+a yellow banner appears:
+
+- Lists each scarce ingredient with **"còn X / cần Y"** (usable / required).
+- Shows the number of dishes the system recommends locking.
+- **"Xem đề xuất"** button opens the review modal.
+- **"Bỏ qua"** button calls `rejectLockSuggestion` directly (fire-and-forget dismiss).
+
+### 15.11.3. Review modal
+
+- Each candidate dish is a checkbox, **ticked by default according to `inLlmRecommendation`**
+  (the pipeline's final decision after OR + LLM review).
+- Items are sorted by `valueDensity` descending.
+- Per-item metadata: dish code, primary ingredient name, value density.
+- Per-item `aiReason` shown inline in italic — the cook-facing Vietnamese sentence from
+  the LLM (Rule 5, §15.7.3).
+
+#### AI divergence badges
+
+When `inOrRecommendation ≠ inLlmRecommendation` for an item, a colored badge explains what
+the AI decided — spelled out in plain Vietnamese, not internal labels:
+
+| Condition | Badge text | Badge color |
+|---|---|---|
+| LLM kept the item but OR did not recommend it (`inLlmRecommendation=true`, `inOrRecommendation=false`) | **"AI ưu tiên khóa món này"** | Gold (`#fff8e6` bg) |
+| OR recommended but LLM removed it (`inOrRecommendation=true`, `inLlmRecommendation=false`) | **"AI không ưu tiên khóa món này"** | Green (`#e6f6f0` bg) |
+
+The badges say what happened in words the cook understands, rather than showing raw
+boolean combinations like "AI added" / "AI removed".
+
+#### AI full reasoning — behind a disclosure element
+
+The LLM's aggregate `llmReasoning` field is a chain-of-thought that can exceed 5,000
+characters. Dumping it at the top of the modal pushed all checkboxes below the fold.
+Instead, it is rendered inside a `<details>` element **at the bottom of the item list**:
+
+- Collapsed by default — the action the cook needs (tick / untick) is visible first.
+- Summary label: **"Xem lập luận đầy đủ của AI"**.
+- When expanded, shows the full reasoning in monospace-prewrap.
+
+**Source:** `LockSuggestionPanel.tsx:200-210`.
+
+#### Safety warning
+
+When `isBelowOrBaseline` is true (the LLM's projected gain is below the OR's baseline ×
+`safety_ratio`), a red warning banner appears at the top of the modal:
+
+> ⚠ Phương án sau khi AI chỉnh cho lợi ích thấp hơn phương án gốc — cân nhắc kỹ.
+
+### 15.11.4. Approve / reject
+
+- **Approve** sends the checked `itemIds` subset to `POST
+  /api/kitchen/lock-suggestions/{id}/approve`. After success: reloads the area menu so
+  locked dishes appear immediately, then `syncAfterWrite(['KITCHEN'])`.
+- **"Bỏ qua lần này"** in the modal calls `rejectLockSuggestion` (same as the banner's
+  "Bỏ qua").
+- Both buttons are `disabled` when the user lacks `ai_lock_suggestion:review`.
+
+### 15.11.5. Permissions
+
+| Constant | Code | Who |
+|---|---|---|
+| `AI_LOCK_SUGGESTION_VIEW` | `ai_lock_suggestion:view` | Manager / Owner — see suggestions |
+| `AI_LOCK_SUGGESTION_REVIEW` | `ai_lock_suggestion:review` | Kitchen staff — approve / reject |
+
+**Source:** `Operations-Management-System-FE/src/constants/permissions.ts:67-70`.

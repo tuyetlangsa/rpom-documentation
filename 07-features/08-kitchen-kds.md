@@ -2,7 +2,7 @@
 
 **Feature Area D** — Part of the RPOM Operations subsystem.
 
-**Status:** Implemented (reconciled 2026-07-05 against source code).
+**Status:** Implemented (reconciled 2026-08-15 against source code).
 
 ---
 
@@ -194,9 +194,10 @@ The rollup logic is in `OrderRollup.BumpFullyTerminalOrdersAsync()`: for each af
 | `order_item:mark_done` | MarkDoneOrderItem (Cashier) |
 | `order_item:cancel_pending` | CancelOrderItem (Cashier) |
 | `order_item:process_return` | ProcessReturnItem, GetReturnIngredients |
+| `order_item:rush` | RushOrderItem (Cashier) |
 | `item:toggle_availability` | LockItemArea, UnlockItemArea, UnlockAllItemAreas, LockIngredient, UnlockIngredient, GetIngredientLocks |
 
-**Source:** `Permissions.cs:32-33, 45-51`
+**Source:** `Permissions.cs:32-33, 39, 45-51`
 
 ### 3.7 Domain Version Bumps
 
@@ -270,7 +271,9 @@ Returns active items (PENDING / PROCESSING / READY) grouped by Area -> Order -> 
 
 **Response shape:** `(KitchenStationId, KitchenStationName, AreaGroup[])` where each `AreaGroup` has `(AreaId, AreaName, Order[])` where each `Order` has `(OrderId, OrderNumber, OrderStatus, SentAt, TicketId, TicketCode, TableId, TableCode, IsPinned, PinnedAt, KitchenItem[])`.
 
-**KitchenItem fields:** `(Id, IsSetComponent, ParentOrderItemId, ParentSetName, ItemId, ItemCode, ItemName, Quantity, UomCode, Status, SentAt, StartCookAt, ReadyAt, Notes, IsReturn, ParentIsReturn)`
+**KitchenItem fields:** `(Id, IsSetComponent, ParentOrderItemId, ParentSetName, ParentStatus, ItemId, ItemCode, ItemName, Quantity, UomCode, Status, SentAt, StartCookAt, ReadyAt, Notes, IsRushed, IsReturn, ParentIsReturn, IsLate)`
+
+**Set-menu parent status (`ParentStatus`):** for set-menu component rows (`IsSetComponent = true`), `ParentStatus` contains the parent OrderItem's rolled-up `Status` — projected from `d.OrderItem.Status`, which `SetComponentRollup` maintains across ALL stations. KDS shows it as-is; the FE must NOT re-derive it from the component payload (which is filtered to the caller's station). `ParentStatus` is `null` on standalone item rows. **Source:** `GetKitchenOrders.cs:46-50`, `kitchenOrderDisplay.ts:11,40`
 
 **Data sources unified:**
 1. `OrderItem` rows directly assigned to the station (`KitchenStationId == station`)
@@ -866,9 +869,8 @@ Computed and **frozen** when a dish reaches DONE (so a later `Item.PrepMinutes` 
 
 ### 10.5 Rush (Hối bếp) — `OrderItem.IsRushed` + late gate
 
-- Rush is a per-line marker `OrderItem.IsRushed bool`, toggled by cashier/order staff via `RushOrderItem` (`src/Rpom.Application/Cashier/RushOrderItem/RushOrderItem.cs`, `POST api/cashier/tickets/{ticketId}/order-items/rush`). Set-menu components inherit the parent line's flag (KDS reads `d.OrderItem.IsRushed`). Requires ticket OPEN + table lock. Bumps KITCHEN + FLOOR_PLAN.
-- **Reordering (corrected 2026-07-24):** rush is NOT purely a marker. The **backend** `GetKitchenOrders` sort does not key on rush (`GetKitchenOrders.cs:138-140` sorts `pinned → PinnedAt → SentAt`; `IsRushed` there is only a display rollup). But the **FE board** `compareKitchenQueueOrders` (`kitchenService.ts`) DOES float rushed orders up — order-card precedence on the board is **`pin → rush → FIFO`**. So on the live screen a rushed order visibly rises (below pinned ones). The cook-suggestion strip (§15) deliberately uses the opposite precedence (`rush → pin`).
-- **Late gate (workflow enforcement, 2026-07-12):** turning rush **ON** (`Rush = true`) is allowed **only on lines that are currently late** — the line's own `IsLate`, or (for a set menu, whose container is never kitchen-routed) any of its components' `IsLate`. Otherwise `Result.Failure(OrderItemErrors.NotLate)`. Turning rush **OFF** is always allowed. Rationale: hối một món chưa trễ là sai quy trình.
+- Rush is a per-line marker `OrderItem.IsRushed bool`, toggled by cashier/order staff via `RushOrderItem` (`src/Rpom.Application/Cashier/RushOrderItem/RushOrderItem.cs`, `POST api/cashier/tickets/{ticketId}/order-items/rush`). **Permission:** `order_item:rush` (`Permissions.cs:39`, `RushOrderItemEndpoint.cs:22`). Set-menu components inherit the parent line's flag (KDS reads `d.OrderItem.IsRushed`). Requires ticket OPEN + table lock. Bumps KITCHEN + FLOOR_PLAN.
+- **Late-only gate (2026-08-10, commits `0e2323a`/`0a2c197`):** turning rush **ON** (`Rush = true`) is allowed **only on lines that are currently late** — the line's own `IsLate`, or (for a set menu, whose container is never kitchen-routed) any of its components' `IsLate`. Otherwise `Result.Failure(OrderItemErrors.NotLate)`. Turning rush **OFF** is always allowed on any active line (PENDING/PROCESSING/READY), so a flag set while PROCESSING can still be cleared once READY. The rushable statuses are restricted to PENDING and PROCESSING — READY is already cooked, hối vô nghĩa. Rationale: hối một món chưa trễ là sai quy trình. (`RushOrderItem.cs:42-55`)
 - **Note (≤30s lag):** the gate reads the stored `IsLate` flag, which the 30s job sets. A dish that just crossed the threshold may be blocked from rush for up to one scan cycle until the job stamps it.
 
 ### 10.6 Surfacing on read models
@@ -1015,6 +1017,74 @@ The utility `kitchenStation.ts` classifies stations by code pattern:
 - `'hot'` otherwise
 
 This classification is used for display/styling differentiation in the FE.
+
+### 12.6 Status Tab Filtering (KdsBoard) (2026-08-10, commit `789a2a8`)
+
+`KdsBoard` renders five status filter tabs at the top of the board: **Tất cả** (all), **Chưa làm** (pending), **Đang làm** (processing), **Sẵn sàng** (ready), **Hàng trễ** (late). The tab type is `StatusFilter = 'all' | 'pending' | 'processing' | 'ready' | 'late'` (`KdsBoard.tsx:41`).
+
+- **Per-item filtering:** `itemMatchesFilter(item, filter)` (`KdsBoard.tsx:196`) checks each `KitchenQueueItemDto` against the active tab. Return lines (`isReturn`) always pass (they need the "Xử lý" button regardless of tab). The `late` tab matches `item.isLate` (BE flag, not elapsed time).
+- **Block-level filtering:** `filterBlocksByStatus(blocks, filter)` (`KdsBoard.tsx:210`) strips individual items from display blocks. For set groups, if no component matches the tab, the entire set block is removed.
+- **Order-level filtering:** `applyItemFilter(flat, filter)` (`KdsBoard.tsx:257`) drops orders that have zero blocks after filtering.
+- **Badge counts:** `computeFilterCounts(orders)` (`KdsBoard.tsx:67`) counts **dishes** (not orders) per tab, so the cook sees exactly how many dishes are pending/processing/ready/late. "Tất cả" counts orders (cards).
+- **Empty-state redirect:** when the active tab has zero items, `getFilterEmptySuggestion` offers to switch to the nearest non-empty tab.
+- **Cook-suggestion interaction:** clicking a cook-suggestion chip (`CookSuggestionStrip`) calls `expandOrder`, which auto-switches to "Tất cả" if the target dish is hidden by the current tab.
+
+**Source:** `KdsBoard.tsx:41,67-71,93-102,196-221,257-262,992-997`
+
+### 12.7 AI Lock Suggestions on Menu-Lock Board (2026-08-14, commit `f30d21a`)
+
+The `LockSuggestionPanel` component renders inside the `MenuLockBoard` (the F5 item-lock screen), not as a separate tab. Rationale: the menu-lock board IS the action surface for lock suggestions — approving a suggestion locks items right there, so the user sees the result immediately.
+
+**Behavior:**
+- Fetches `getPendingLockSuggestions()` from `kitchenService.ts` and registers its own `KITCHEN` sync reloader.
+- Displays a banner when a pending suggestion exists: "Ngừng bán món do thiếu nguyên liệu" — clicking opens a modal for review.
+- In the modal, items are sorted by `valueDensity` (revenue per unit of scarce ingredient). Each item shows:
+  - Checkbox (pre-ticked per the pipeline's final recommendation)
+  - Item name + value density + projected consumption
+  - AI badge (see §12.8)
+  - AI reason text (`aiReason`) — 1-2 sentence Vietnamese explanation written for cooks, not technicians
+- Staff can override per-item (tick/untick), then **Approve** or **Reject** the entire suggestion.
+- `canReview` prop gates the action buttons (requires appropriate permission).
+
+**Source:** `LockSuggestionPanel.tsx`, `kitchenService.ts` (`getPendingLockSuggestions`, `approveLockSuggestion`, `rejectLockSuggestion`)
+
+### 12.8 AI Badge Explanation (2026-08-14, commit `7f05c2f`)
+
+Each item in the lock-suggestion modal shows an **AI badge** indicating the LLM's verdict:
+
+| Badge | Condition | Meaning |
+|---|---|---|
+| **"AI ưu tiên khóa món này"** (amber bg) | `inLlmRecommendation = true` | The AI recommends locking this item — it competes for a scarce ingredient but has low value density |
+| **"AI không ưu tiên khóa món này"** (green bg) | `inLlmRecommendation = false` | The AI recommends keeping this item selling — high value density relative to ingredient consumption |
+
+When `inOrRecommendation !== inLlmRecommendation` (the AI overrode the baseline OR ranking), the badge is shown to highlight the divergence. The badge is purely informational — the staff's checkbox is the final decision.
+
+Below the badge, `aiReason` (from `LockSuggestionItem.AiReason`, `LockSuggestionItem.cs:47`) shows a 1-2 sentence Vietnamese justification written in kitchen-friendly language (no technical jargon — see `LockSuggestionAdvisor.cs:347-356` for the prompt rules). This field is `null` when the LLM call was unavailable.
+
+A collapsible **"Xem lập luận đầy đủ của AI"** section at the bottom of the modal shows `suggestion.llmReasoning` — the full chain-of-thought audit trail.
+
+**Source:** `LockSuggestionPanel.tsx:162-225`, `LockSuggestionItem.cs:47`, `LockSuggestionAdvisor.cs:347-372`
+
+### 12.9 AI Lock Suggestion Reasons for Cooks (BE, 2026-08-14, commit `8e69ef1`)
+
+The `LockSuggestionAdvisor` (Azure OpenAI advisor, `src/Rpom.Infrastructure/Ai/LockSuggestionAdvisor.cs`) generates per-item `reason` strings as part of the LLM response JSON. These are stored in `LockSuggestionItem.AiReason` and surfaced on the kitchen screen.
+
+**Prompt rules for cook-facing reasons** (`LockSuggestionAdvisor.cs:347-356`):
+- Written in Vietnamese, 1-2 sentences, explaining the **trade-off** to the cook (e.g. "Món này bán chạy nhưng hao nguyên liệu gấp 3 món khác — nên tạm ngưng để dành cho món lợi hơn").
+- **Must NOT** use internal jargon: `valueDensity`, `itemId`, `materialId`, `ingredientId`, `OR`, `knapsack`, `projectedGain`, `usableQty`, `requiredQty`, `shortfall`, `keep=true/false`.
+- Must NOT mention system internals (rules, algorithms, tools).
+- Must NOT use vague phrases like "khuyên bạn" without concrete justification.
+- The full `reasoning` field (audit trail) retains tool-call evidence and technical detail — it is NOT displayed by default.
+
+**JSON shape returned by the LLM:**
+```json
+{
+  "itemsToLock": [ { "itemId": 1, "keep": true, "reason": "1-2 câu tiếng Việt cho đầu bếp" } ],
+  "addedItems": [ { "itemId": 9, "reason": "1-2 câu tiếng Việt cho đầu bếp" } ]
+}
+```
+
+**Source:** `LockSuggestionAdvisor.cs:341-372`, `LockSuggestionItem.cs:47`
 
 ---
 

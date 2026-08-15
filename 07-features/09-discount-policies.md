@@ -2,7 +2,8 @@
 
 > **Feature ID:** F-09
 > **Status:** Implemented
-> **Last updated:** 2026-07-05
+> **Last updated:** 2026-08-15
+> **Source-code verified:** 2026-08-15
 
 ---
 
@@ -183,6 +184,23 @@ All tagged `"DiscountPolicies"`:
 - Create: `src/Rpom.Api/Endpoints/Erp/DiscountPolicies/CreateDiscountPolicyEndpoint.cs`
 - Update: `src/Rpom.Api/Endpoints/Erp/DiscountPolicies/UpdateDiscountPolicyEndpoint.cs`
 - Delete: `src/Rpom.Api/Endpoints/Erp/DiscountPolicies/DeleteDiscountPolicyEndpoint.cs`
+
+### 4.7 Cashier Discount Endpoints
+
+In addition to the admin CRUD endpoints above, three Cashier-facing endpoints are gated by the `ticket:apply_discount` permission (`Permissions.TicketApplyDiscount` = `"ticket:apply_discount"`, declared at `src/Rpom.Application/Access/Permissions.cs:81`). The permission is seeded in `AccessSeeder` and granted to the **Manager** and **Cashier** default roles. Order Staff does **not** hold this permission.
+
+| Method | Route | Permission | Handler | Response |
+|---|---|---|---|---|
+| POST | `api/cashier/tickets/{id}/discount-policy` | `ticket:apply_discount` | `ApplyDiscountPolicy.Command` | 200 + amounts |
+| DELETE | `api/cashier/tickets/{id}/discount` | `ticket:apply_discount` | `RemoveDiscount.Command` | 200 + amounts |
+| GET | `api/cashier/tickets/discount-policies` | `ticket:apply_discount` | `ListDiscountPoliciesForCashier.Query` | 200 + array |
+
+**Endpoint files:**
+- Apply: `src/Rpom.Api/Endpoints/Cashier/Tickets/ApplyDiscountPolicyEndpoint.cs`
+- Remove: `src/Rpom.Api/Endpoints/Cashier/Tickets/RemoveDiscountEndpoint.cs`
+- List for Cashier: `src/Rpom.Api/Endpoints/Cashier/Tickets/ListDiscountPoliciesForCashierEndpoint.cs`
+
+> **Note (commit `eb41c2b`, 2026-08-15)**: `ticket:viewdiscount_policy` (`Permissions.TicketDiscountPolicy`) was added to `Permissions.All` via reflection but its row was missing from `AccessSeeder`. This caused `BootstrapStaffSeeder` to throw on every clean-database startup. The fix added the missing seed row. The constant itself is currently unused by any endpoint -- `ticket:apply_discount` is the permission that actually gates the discount endpoints.
 
 ### 4.2 List (`ListDiscountPolicies`)
 
@@ -547,6 +565,26 @@ The policy list is **not** filtered by apply mode -- it shows every active polic
 
 Manual **apply** sets `Ticket.IsDiscountManual = true` (auto-apply then skips this ticket); **remove** sets it back to `false` (auto-apply is free to re-attach on the next send).
 
+### 9.5 QR Payment Screen Discount Picker (`QrPaymentScreen.tsx`)
+
+**File**: `Operations-Management-System-FE/src/components/QrPaymentScreen/QrPaymentScreen.tsx`
+**FE commit**: `8a3a3de` (2026-08-08)
+
+The QR payment screen now includes the same discount picker (`PaymentVoucherSection`) that the cash screen uses. The cashier can apply, remove, or switch discount policies before generating the QR code.
+
+**Behavior:**
+- The discount picker is rendered via `PaymentQrSummarySidebar` in the **amount phase only** (before a QR code is created). Once a QR is pending, the sidebar switches to a read-only variant with no voucher slot -- changing the discount while a QR exists would leave the customer scanning a stale total.
+- Policy list is **not filtered** by apply mode (shows all active policies, including `IsAutoApply = true`), matching the cash screen behavior.
+- `handleSelectPolicy` uses the same **2-step Remove → Apply** pattern as `CashPaymentScreen` when switching policies.
+- Apply/remove calls `cashierTicketService.applyDiscountPolicy` / `removeDiscount`, then triggers `onRefresh` to re-fetch ticket totals.
+- The `PaymentVoucherSection` component gates UI interactivity on `ticket:apply_discount` via `useCan()(PERMISSIONS.TICKET_APPLY_DISCOUNT)` -- if the user lacks the permission, the picker renders but is locked (no 403 on click).
+
+**Key source locations:**
+- Voucher slot wiring: `QrPaymentScreen.tsx:765-774` (amount phase sidebar)
+- Policy load: `QrPaymentScreen.tsx:186-201` (`discountPolicyService.listDiscountPolicies`)
+- Apply/remove handler: `QrPaymentScreen.tsx:214-251` (`handleSelectPolicy`)
+- Sidebar with voucher prop: `PaymentSummarySidebar.tsx:285-287` (comment: "Only meaningful before the QR exists")
+
 ---
 
 ## 10. Tests
@@ -653,3 +691,4 @@ End-to-end integration tests (Testcontainers Postgres) covering cashier discount
 | Condition management | Replace-all on update | Simplifies the editor -- no sub-resource CRUD | `UpdateDiscountPolicy.cs:121-141` |
 | Delete behavior | Hard delete with FK guard | Deactivate is the safe practice for in-use policies | `DeleteDiscountPolicy.cs:45-48` |
 | Ad-hoc cashier discount | Not supported (BR-09) | All discounts come from a policy | `DiscountPolicy.cs:8` |
+| QR screen discount picker | Show only in amount phase | Discount changes are locked once a QR is pending (bound to an amount) | `QrPaymentScreen.tsx:765-781`, `8a3a3de` |

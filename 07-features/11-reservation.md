@@ -1,5 +1,7 @@
 # Reservation
 
+> **Source-code verified 2026-08-15.** Every claim traces to a specific file:line.
+
 ## 1. Overview
 
 Reservation is the phone-booking module for the RPOM system. Customers call the restaurant,
@@ -220,8 +222,9 @@ Source: `ReservationWindow.cs` lines 9-32.
 | `reservation.pre_buffer_minutes` | int | 30 | Minutes before TargetTime when the hold window starts |
 | `reservation.grace_period_minutes` | int | 30 | Minutes after TargetTime when the hold window ends |
 | `reservation.min_advance_minutes` | int | 120 | Minimum minutes in the future a reservation can be made. 0 = disabled (allows even past times). |
+| `reservation.time_slot_gap_minutes` | int | 30 | Minutes between time-slot marks generated from a shift's Begin/End. Used by `GetShiftReservationSlots` (§5.7). |
 
-Source: `ConfigCodes.cs` lines 18-23.
+Source: `ConfigCodes.cs` lines 18-24.
 
 ---
 
@@ -342,6 +345,69 @@ Source: `CancelReservation.cs` lines 37-79.
 
 Source: `GetReservationFloorPlanProjection.cs` lines 37-79.
 
+### 5.6 UC-R6 — Get All Reservations (cross-counter)
+
+**Actor:** Cashier / Order Staff / Manager
+**Permission:** `reservation:view`
+**Endpoint:** `GET /api/reservations/all?counterId={int?}&date={YYYY-MM-DD}&status={optional}`
+
+**Purpose:** Day-filtered, time-sorted reservation list like UC-R2, but `CounterId` is **optional** —
+omit it to list reservations across all counters. Also includes `Note` (which UC-R2 does not return).
+
+**Flow:**
+1. If `counterId` is provided, filter to that counter; otherwise return all counters.
+2. Query filtered by day (required), optionally by status.
+3. **Lazy-expire (BR-R8):** Same as UC-R2 — BOOKED reservations past `window_end` are flipped
+   to NOT_ARRIVED in the same transaction before returning.
+4. Loads table assignments for all rows via ReservationTable in one query.
+5. Returns items sorted by TargetTime ascending. Each BOOKED item has a derived `phase`
+   (PENDING / HOLDING / EXPIRED).
+
+**Response fields (per item):**
+
+| Field | Type | Notes |
+|---|---|---|
+| `ReservationId` | long | PK |
+| `Code` | string | Business code `R-{yyyy}-{Id}` |
+| `CustomerName` | string | |
+| `CustomerPhone` | string | |
+| `GuestCount` | short | |
+| `TargetTime` | DateTime | UTC |
+| `Status` | string | One of `BOOKED`, `ARRIVED`, `CANCELLED`, `NOT_ARRIVED` |
+| `Phase` | string? | Derived: `PENDING`, `HOLDING`, `EXPIRED` (BOOKED only) |
+| `Note` | string? | Free-text remark (not in UC-R2) |
+| `TableIds` | int[] | Booked table IDs |
+
+Source: `GetAllReservations.cs` lines 22-46; `GetAllReservationsEndpoint.cs` lines 9-24.
+
+### 5.7 UC-R7 — Get Shift Reservation Slots (Lookup)
+
+**Actor:** Any authenticated user
+**Permission:** authenticated (no specific permission)
+**Endpoint:** `GET /api/lookups/shifts/{shiftId:int}/reservation-slots`
+
+**Purpose:** Generates a list of time-slot marks (`"HH:mm"` strings) from a shift's `BeginTime`
+and `EndTime`, stepped by `reservation.time_slot_gap_minutes` config. Used by the FE
+`ReservationSchedulerPanel` to populate the time-slot column when creating a reservation.
+
+**Flow:**
+1. Load the shift by `ShiftId` → `BeginTime`, `EndTime`, `IsNextDay`. If not found, return `ShiftErrors.NotFound`.
+2. Read `reservation.time_slot_gap_minutes` config (default 30). If ≤ 0, return `Reservation.TimeSlotGapInvalid`.
+3. Compute total duration: if `IsNextDay` or `EndTime ≤ BeginTime`, wrap past midnight.
+4. Generate slots from `BeginTime`, each step `+gap`, keeping only marks `< EndTime`. Roll past midnight if needed.
+5. Return `ShiftId`, `BeginTime`, `EndTime`, `IsNextDay`, `GapMinutes`, and `Slots` (list of `"HH:mm"`).
+
+**Algorithm detail:**
+```
+offset = 0
+while offset < total_duration:
+    at = BeginTime + offset
+    if at >= 24h: at -= 24h   // rollover for overnight shifts
+    slots.add(format(at, "HH:mm"))
+    offset += gap_minutes
+```
+Source: `GetShiftReservationSlots.cs` lines 15-67; `GetShiftReservationSlotsEndpoint.cs` lines 8-26.
+
 ---
 
 ## 6. Permissions
@@ -370,8 +436,17 @@ File: `Rpom-backend/src/Rpom.Api/Endpoints/Cashier/Reservations/`
 | POST | `/api/reservations` | `CreateReservation` | UC-R1 |
 | POST | `/api/reservations/{reservationId}/seat` | `SeatReservation` | UC-R3 |
 | POST | `/api/reservations/{reservationId}/cancel` | `CancelReservation` | UC-R4 |
+| GET | `/api/reservations/all?counterId&date&status` | `GetAllReservations` | UC-R6 |
 
 Source: Individual endpoint files in the Reservations directory.
+
+### Lookups (System)
+
+| Method | Route | Handler | Purpose |
+|---|---|---|---|
+| GET | `/api/lookups/shifts/{shiftId:int}/reservation-slots` | `GetShiftReservationSlots` | UC-R7 — time-slot marks from shift Begin/End |
+
+Source: `GetShiftReservationSlotsEndpoint.cs` lines 8-26.
 
 ### Additional related endpoints
 
@@ -654,3 +729,24 @@ Source: design spec §8.
 Detailed frontend integration guide for the reservation feature (API calls, screen flow, component architecture):
 
 → See `Rpom-backend/docs/RPOM_Reservation_Frontend_Guide.md`
+
+### 17.1 FE Update — Create Reservation UX (2026-08-13)
+
+The Create Reservation flow was redesigned to replace the two-screen time-picker gate
+(`ReservationTimeGate`) with a shift-based scheduler integrated directly into the workspace.
+
+**Key changes:**
+
+| Area | Before | After |
+|---|---|---|
+| **Entry** | Two screens: pick date → pick time slot (client-configured `reservationTimeFrames`) → then workspace | Click "Đặt bàn" enters workspace directly; bootstrap auto-selects the shift containing the current time + default time slot |
+| **Left column** | `ReservationListPanel` (reservation list) | `ReservationSchedulerPanel` — pick **date** + pick **shift** (`GET /api/lookups/shifts`) → show **time slots** from `GET /api/lookups/shifts/{shiftId}/reservation-slots`. Selecting a slot sets `TargetTime` and reloads the floor plan projection |
+| **Middle column** | `CreateReservationForm` with time picker + area selector | `CreateReservationForm` — removed time picker and area selector; compact `w-[300px]`, `overflow-hidden` (no scroll). All fields + “Xác nhận đặt bàn” button visible |
+| **Right column** | `TableReservationPanel` with inline area filter | `TableReservationPanel` — area filter moved to dropdown in the column header |
+| **Timeline** | Client-configured time frames | Server-generated time slots from shift config (synchronized with left column) |
+
+**Service addition:** `lookupService.getShiftReservationSlots(shiftId)` — calls the new UC-R7 endpoint.
+
+**Removed:** `reservationTimeFrames` (client-side time frame configuration) is no longer used for the reservation flow.
+
+Source: `Operations-Management-System-FE/Change.md` (2026-08-13 entry); `ReservationPage.tsx` lines 26-75, 228-230, 271-305, 468-474; `CreateReservationForm.tsx` lines 1-29; `lookupService.ts` lines 47-52.

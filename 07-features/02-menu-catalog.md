@@ -2,7 +2,7 @@
 
 **Feature Area C** — Part of the RPOM Master Data Management subsystem.
 
-**Status:** Implemented (reconciled 2026-07-05 against source code).
+**Status:** Implemented (reconciled 2026-08-15 against source code).
 
 ---
 
@@ -41,7 +41,7 @@ The universal product master. Hub of Areas C, D, E, H, and I.
 | `BaseUomId` | int FK | → Uom.Id. **Immutable after creation** (inventory doc §10.2.6.1). Alternative units via `ItemUomConversion` (Area H) |
 | `VatPercent` | decimal(5,2) | VAT percentage, e.g. 10.00 for 10% |
 | `IsStockable` | bool | `true` → has `ItemStock` row + `StockMovement` ledger (Area H). Source of truth for stockable logic |
-| `HasRecipe` | bool | `true` → consumption deducts materials via `BomLine`. Only meaningful when `IsStockable=true` |
+| `HasRecipe` | bool | `true` → consumption deducts materials via `BomLine`. Only meaningful when `IsStockable=false`. Guarded by `ItemRecipeRules` — cannot enable on stockable items or items used as material elsewhere; cannot disable while BOM lines exist (see §5.6) |
 | `LowStockThreshold` | decimal? | Stock alert threshold in base UoM. Only meaningful when `IsStockable=true` |
 | `KitchenStationId` | int? FK | → KitchenStation. NULL when not kitchen-routed (raw ingredients, ready-to-sell items, SET_MENU containers) |
 | `PrepMinutes` | int? | Standard cook/prep time in minutes. Entity stays nullable for legacy rows, but Create/Update require it (1–600). Drives the per-item late threshold (`MarkLateOrderItemsJob`) and is the estimator fallback for cook-suggestion `p`. See KDS §10, §15. |
@@ -226,7 +226,9 @@ All endpoints under the ERP persona are gated by `Permissions.MasterDataView` (r
 | `PUT` | `/api/items/{id}/set-menu` | `master_data:manage` | `UpsertSetMenu` | Create or update SET_MENU spec (upsert + replace-all details) |
 | `DELETE` | `/api/items/{id}/set-menu` | `master_data:manage` | `DeleteSetMenu` | Remove SET_MENU aspect, revert Item to SINGLE |
 | `GET` | `/api/items/{id}/bom-lines` | `master_data:view` | `ListBomLines` | List BOM lines (Area H) |
-| `POST` | `/api/items/{id}/bom-lines` | `master_data:manage` | `CreateBomLine` | Create BOM line (Area H) |
+| `POST` | `/api/items/{id}/bom-lines` | `master_data:manage` | `CreateBomLine` | Create BOM line (Area H). **Rejects materials not under the raw-material root category** (`BomLine.MaterialNotRawMaterial`) |
+| `GET` | `/api/items/recipes` | `master_data:view` | `ListRecipeItems` | List items for the recipe window, split by `hasRecipe` flag. `hasRecipe=true` returns dishes with BOM line counts; `hasRecipe=false` returns only items eligible to become a recipe (not stockable, not used as material elsewhere). Optional `categoryId`, `search`, `isActive`, `pageNumber`, `pageSize` |
+| `PUT` | `/api/items/{itemId}/recipe-flag` | `master_data:manage` | `SetItemRecipe` | Turn `HasRecipe` on or off without touching the rest of the item. Guarded by `ItemRecipeRules`. Returns `{ id, code, name, hasRecipe, bomLineCount }`. 409 when item is used as material elsewhere (`RecipeMaterialInUse`), still has BOM lines (`RecipeHasLines`), or is stockable (`RecipeStockableConflict`) |
 | `GET` | `/api/items/{id}/uom-conversions` | `master_data:view` | `ListUomConversions` | List UOM conversions (Area H) |
 | `POST` | `/api/items/{id}/uom-conversions` | `master_data:manage` | `CreateUomConversion` | Create UOM conversion (Area H) |
 
@@ -258,8 +260,13 @@ All endpoints under the ERP persona are gated by `Permissions.MasterDataView` (r
 - `src/Rpom.Application/Items/CreateItem/CreateItem.cs`
 - `src/Rpom.Application/Items/UpdateItem/UpdateItem.cs`
 - `src/Rpom.Application/Items/DeleteItem/DeleteItem.cs`
+- `src/Rpom.Application/Items/SetItemRecipe/SetItemRecipe.cs`
+- `src/Rpom.Application/Items/ListRecipeItems/ListRecipeItems.cs`
+- `src/Rpom.Application/Items/ItemRecipeRules.cs`
 - `src/Rpom.Api/Endpoints/Erp/Items/ListItemsEndpoint.cs`
 - `src/Rpom.Api/Endpoints/Erp/Items/CreateItemEndpoint.cs`
+- `src/Rpom.Api/Endpoints/Erp/Items/SetItemRecipeEndpoint.cs`
+- `src/Rpom.Api/Endpoints/Erp/Items/ListRecipeItemsEndpoint.cs`
 
 ### 3.2 Categories
 
@@ -447,6 +454,35 @@ The response returns both `BasePrice` (what FE submits when adding to cart) and 
 
 When a parent category is assigned, GetMenu expands it to all descendants via `Path.StartsWith`. The FE `WinAreaMenuCategory` normalizes checked IDs before PUT — if a parent is checked, child IDs are dropped from the payload since the subtree expansion handles them.
 
+### 4.7 Standalone Recipe Window
+
+The recipe window is a dedicated management surface (NextERP page `nexterp.recipes`, granted to Manager by default) that lets owners manage `Item.HasRecipe` and BOM lines without the full item-edit context.
+
+**ListRecipeItems** (`ListRecipeItems.cs`): Two modes controlled by the `hasRecipe` query parameter:
+- `hasRecipe=true` (default): returns items where `HasRecipe=true`, each with `BomLineCount` and `ActiveBomLineCount` so the window can flag a dish that has the flag on but nothing to deduct.
+- `hasRecipe=false`: returns only items that would pass `ItemRecipeRules` — not stockable and not already used as someone else's material. Offering ineligible items and failing on write is avoided by pre-filtering.
+
+Both modes support `categoryId` (subtree filter), `search`, `isActive`, and pagination.
+
+**SetItemRecipe** (`SetItemRecipe.cs`): Flips `Item.HasRecipe` on or off in isolation, without touching categories, prep time, or kitchen station. The recipe window's payload has none of the context `UpdateItem` requires, so this is a dedicated command rather than a full item round-trip that could clobber fields it never displayed.
+
+**ItemRecipeRules** (`ItemRecipeRules.cs`): Shared guard used by both `SetItemRecipe` and `UpdateItem` to enforce flag consistency:
+- **Enabling** (`false → true`): blocked if item is stockable (`RecipeStockableConflict`) or used as a material in another item's recipe (`RecipeMaterialInUse`). Both guards protect single-level BOM expansion — `DeductAsync` walks one level only.
+- **Disabling** (`true → false`): blocked if any `BomLine` rows still reference the item (`RecipeHasLines`). The lines would become unreachable (never read by `DeductAsync`), causing silent stock drift.
+- **No-op** (unchanged): returns success immediately, so callers can invoke unconditionally.
+
+**Source:** `src/Rpom.Application/Items/ItemRecipeRules.cs:1-62`
+
+### 4.8 BOM Material Restriction to Raw-Material Root
+
+BOM materials (recipe ingredients) are restricted to items whose main category descends from the **Nguyen vat lieu** (raw materials) root. Previously, the only filter was `IsStockable && !HasRecipe`, which matched sellable items like canned drinks (28 of 31 picker results were HANG_BAN).
+
+**GetBomMaterials** (`GetBomMaterials.cs`): The lookup query now joins through `ItemCategory` (where `IsMain=true`) → `Category.Path` and filters to items whose main category path starts with the raw-material root's path. This mirrors the signal `CreateItem` uses to decide sellability.
+
+**CreateBomLine** (`CreateBomLine.cs`): Enforces the same constraint server-side — the dropdown filter shapes the UI, but the endpoint is reachable with any item ID. If the material's main category does not descend from `NGUYEN_VAT_LIEU`, returns `BomLine.MaterialNotRawMaterial` (400).
+
+**Source:** `src/Rpom.Application/Lookups/GetBomMaterials/GetBomMaterials.cs`, `src/Rpom.Application/Items/CreateBomLine/CreateBomLine.cs:83-96`
+
 ---
 
 ## 5. Validation Rules
@@ -501,17 +537,21 @@ When a parent category is assigned, GetMenu expands it to all descendants via `P
 
 ### 5.4 Modifier Validation (SetModifiers)
 
+Validation runs in two phases: duplicate and existence checks first (so item names can be resolved for error messages), then limit checks.
+
 | Rule | Location | Code |
 |---|---|---|
 | ItemId > 0 | `SetModifiers.Validator` | `RuleFor(x => x.ItemId).GreaterThan(0)` |
 | ExtraPrice >= 0 | `SetModifiers.Validator` | `RuleFor(x => x.ExtraPrice).GreaterThanOrEqualTo(0)` |
 | MinPerModifier >= 0 | `SetModifiers.Validator` | `RuleFor(x => x.MinPerModifier).GreaterThanOrEqualTo(0)` |
 | MaxPerModifier >= 1 | `SetModifiers.Validator` | `RuleFor(x => x.MaxPerModifier).GreaterThanOrEqualTo(1)` |
-| MaxPerModifier ≤ MaxChoice | `SetModifiers.Handler` | Each modifier's `MaxPerModifier > cc.MaxChoice` → `MaxPerModifierExceedsMaxChoice` |
-| MinPerModifier ≤ MaxPerModifier | `SetModifiers.Handler` | `m.MinPerModifier > m.MaxPerModifier` → `MinPerModifierExceedsMaxPerModifier` |
-| Σ MinPerModifier ≤ MaxChoice | `SetModifiers.Handler` | `sumMin > cc.MaxChoice.Value` → `MinPerModifierSumExceedsMaxChoice` |
-| No duplicate ItemId in payload | `SetModifiers.Handler` | `itemIds.Count != itemIds.Distinct().Count()` → `DuplicateModifierItem` |
+| No duplicate ItemId in payload | `SetModifiers.Handler` | `itemIds.Count != itemIds.Distinct().Count()` → `DuplicateModifierItem`. Runs before existence check |
 | All modifier ItemIds must exist | `SetModifiers.Handler` | `found != distinct.Count` → `ItemNotFound` |
+| MaxPerModifier ≤ MaxChoice | `SetModifiers.Handler` | Each modifier's `MaxPerModifier > cc.MaxChoice` → `MaxPerModifierExceedsMaxChoice(itemName, maxPerModifier, maxChoice)` |
+| MinPerModifier ≤ MaxPerModifier | `SetModifiers.Handler` | `m.MinPerModifier > m.MaxPerModifier` → `MinPerModifierExceedsMaxPerModifier(itemName, minPerModifier, maxPerModifier)` |
+| Σ MinPerModifier ≤ MaxChoice | `SetModifiers.Handler` | `sumMin > cc.MaxChoice.Value` → `MinPerModifierSumExceedsMaxChoice(sumMin, maxChoice)` |
+
+**Readable error messages** (commit `fa4b086`): Error messages were refactored to use on-screen labels (Món, Nhóm lựa chọn, Min, Max), name the offending dish, quote the numbers, and end with the action that fixes it. Previously they leaked column names and raw IDs ("MaxPerModifier of Item 135") which the restaurant owner could not map back to the screen. Item names are resolved before limit checks run — the duplicate and not-found guards execute first so names are available for the three limit error messages.
 
 ### 5.5 SetMenu Validation
 
@@ -527,7 +567,28 @@ When a parent category is assigned, GetMenu expands it to all descendants via `P
 | All component Items must exist | `UpsertSetMenu.Handler` | `found != componentIds.Count` → `ComponentNotFound` |
 | All choice categories must be active | `UpsertSetMenu.Handler` | `found != choiceCategoryIds.Count` → `ChoiceCategoryNotFound` |
 
-### 5.6 Uom Validation
+### 5.6 Recipe Flag Validation (SetItemRecipe / UpdateItem)
+
+The `HasRecipe` flag is guarded by `ItemRecipeRules.ValidateTransitionAsync`, shared by both `SetItemRecipe` and `UpdateItem` so neither path can reach an inconsistent state.
+
+| Rule | Location | Code |
+|---|---|---|
+| Cannot enable HasRecipe on a stockable item | `ItemRecipeRules` | `isStockable && newHasRecipe` → `RecipeStockableConflict`. Stock deduction branches on `HasRecipe` — both flags set would cause the item's own `ItemStock` to drift upward forever |
+| Cannot enable HasRecipe on an item used as material elsewhere | `ItemRecipeRules` | `BomLines.Any(bl => bl.MaterialItemId == itemId)` → `RecipeMaterialInUse`. Would create a second BOM level that never deducts |
+| Cannot disable HasRecipe while BOM lines exist | `ItemRecipeRules` | `BomLines.Any(bl => bl.SellableItemId == itemId)` → `RecipeHasLines`. Lines would become unreachable, causing silent stock drift |
+| Flag unchanged → no-op | `ItemRecipeRules` | Returns success immediately; callers invoke unconditionally |
+
+### 5.7 BOM Material Validation (CreateBomLine / GetBomMaterials)
+
+| Rule | Location | Code |
+|---|---|---|
+| Material must be stockable | `CreateBomLine.Handler` | `!material.IsStockable` → `MaterialMustBeStockable` |
+| Material must not have its own recipe | `CreateBomLine.Handler` | `material.HasRecipe` → `MaterialAlreadyHasRecipe` (single-level BOM invariant) |
+| Material's main category must descend from Nguyen vat lieu root | `CreateBomLine.Handler` | Main category path does not start with raw-material root path → `MaterialNotRawMaterial`. Mirrors `GetBomMaterials` filter |
+| Sellable and material cannot be the same item | `CreateBomLine.Handler` | `sellableItemId == materialItemId` → `SameItem` |
+| No duplicate material in recipe | `CreateBomLine.Handler` | `BomLines.Any(bl => bl.SellableItemId == id && bl.MaterialItemId == materialId)` → `DuplicateMaterial` |
+
+### 5.8 Uom Validation
 
 | Rule | Location | Code |
 |---|---|---|
@@ -570,6 +631,10 @@ When a parent category is assigned, GetMenu expands it to all descendants via `P
 | BR-MC-23 | Stock-unavailable items (stockable with zero/negative available qty) are marked `isAvailable=false` but still visible. | **Verified** — `GetMenu.Handler`: `available = !i.IsStockable || stockAvail.GetValueOrDefault(i.Id, true)` |
 | BR-MC-24 | Per-area locked items (`ItemAreaLock`) are marked `isLocked=true` but still visible. | **Verified** — `GetMenu.Handler`: `lockedItemIds` HashSet check |
 | BR-MC-25 | Including a parent category in `AreaMenuCategory` implicitly includes all descendants. | **Verified** — `GetMenu.Handler` subtree expansion via `Path.StartsWith` |
+| BR-MC-26 | `HasRecipe` cannot be enabled on a stockable item (deduction would double-branch). | **Verified** — `ItemRecipeRules.ValidateTransitionAsync` returns `RecipeStockableConflict` |
+| BR-MC-27 | `HasRecipe` cannot be enabled on an item that is used as a material in another item's recipe (single-level BOM invariant). | **Verified** — `ItemRecipeRules` returns `RecipeMaterialInUse` |
+| BR-MC-28 | `HasRecipe` cannot be disabled while BOM lines still reference the item (would strand lines, causing silent stock drift). | **Verified** — `ItemRecipeRules` returns `RecipeHasLines` |
+| BR-MC-29 | BOM materials must descend from the Nguyen vat lieu (raw materials) root category — stockable-and-recipe-free alone does not qualify (e.g. canned drinks are sellable, not ingredients). | **Verified** — `CreateBomLine.Handler` + `GetBomMaterials` query filter |
 
 ---
 
@@ -594,6 +659,9 @@ All error messages are defined as static `Error` instances in aggregate-specific
 | `Item.AreaNotServing` | Khu vuc duoc chon khong phuc vu mon nay — khong the khoa/mo tai day. Hoac tat ca AreaId phai > 0. | BadRequest |
 | `Item.Locked` | Mon nay dang duoc bep danh het hang tai khu vuc nay — khong the them vao don. | Conflict |
 | `Item.NotAnIngredient` | Hang hoa nay khong phai nguyen vat lieu (khong duoc dung lam material trong cong thuc nao). | BadRequest |
+| `Item.RecipeMaterialInUse` | Không bật được công thức — hàng hoá này đang là nguyên liệu trong công thức của món khác. Công thức chỉ hỗ trợ 1 cấp, nên một hàng hoá không thể vừa là nguyên liệu vừa có công thức riêng. | Conflict |
+| `Item.RecipeHasLines` | Không tắt được công thức — món này vẫn còn dòng nguyên liệu. Hãy xoá hết nguyên liệu trong công thức trước. | Conflict |
+| `Item.RecipeStockableConflict` | Không bật được công thức — hàng hoá này đang bật theo dõi tồn kho. Món có công thức thì trừ kho qua nguyên liệu, nên bản thân nó không được track tồn. | Conflict |
 
 ### 7.2 Category Errors (`CategoryErrors.cs`)
 
@@ -614,11 +682,11 @@ All error messages are defined as static `Error` instances in aggregate-specific
 | `ChoiceCategory.NotFound` | Khong tim thay Nhom lua chon. | NotFound |
 | `ChoiceCategory.NameDuplicate` | Ten Nhom lua chon da ton tai. | Conflict |
 | `ChoiceCategory.InUse` | Khong xoa duoc vi Nhom lua chon dang duoc Set menu su dung. | Conflict |
-| `ChoiceCategory.ItemNotFound` | Mot hoac nhieu Mat hang (modifier) khong ton tai. | NotFound |
-| `ChoiceCategory.DuplicateModifierItem` | Danh sach modifier co Mat hang trung lap. | BadRequest |
-| `Modifier.MaxPerModifierExceedsMaxChoice`(itemId, maxChoice) | MaxPerModifier cua Item {0} vuot qua MaxChoice ({1}) cua Nhom lua chon. Modifier khong the duoc chon du so luong vi bi gioi han boi MaxChoice. | BadRequest |
-| `Modifier.MinPerModifierExceedsMaxPerModifier`(itemId) | MinPerModifier cua Item {0} lon hon MaxPerModifier. Min phai <= Max. | BadRequest |
-| `Modifier.MinPerModifierSumExceedsMaxChoice`(sumMin, maxChoice) | Tong MinPerModifier ({0}) cua tat ca modifier vuot qua MaxChoice ({1}) cua Nhom lua chon. Khong the thoa man tat ca yeu cau toi thieu cua modifier. | BadRequest |
+| `ChoiceCategory.ItemNotFound` | Có món trong danh sách không còn tồn tại. Hãy tải lại trang rồi chọn lại món. | NotFound |
+| `ChoiceCategory.DuplicateModifierItem` | Một món đang bị thêm hai lần vào nhóm này. Hãy xoá bớt dòng trùng. | BadRequest |
+| `Modifier.MaxPerModifierExceedsMaxChoice`(itemName, maxPerModifier, maxChoice) | Món "{itemName}" đang cho chọn tối đa {maxPerModifier}, nhiều hơn mức tối đa {maxChoice} của cả nhóm nên khách sẽ không bao giờ chọn được đủ. Hãy giảm Max của món xuống {maxChoice}, hoặc tăng Max của nhóm lựa chọn. | BadRequest |
+| `Modifier.MinPerModifierExceedsMaxPerModifier`(itemName, minPerModifier, maxPerModifier) | Món "{itemName}" có Min ({minPerModifier}) lớn hơn Max ({maxPerModifier}). Hãy nhập Min nhỏ hơn hoặc bằng Max. | BadRequest |
+| `Modifier.MinPerModifierSumExceedsMaxChoice`(sumMin, maxChoice) | Tổng Min của các món trong nhóm là {sumMin}, vượt mức tối đa {maxChoice} của cả nhóm nên khách không thể chọn đủ số lượng bắt buộc. Hãy giảm Min ở một vài món, hoặc tăng Max của nhóm lựa chọn. | BadRequest |
 
 ### 7.4 Set Menu Errors (`SetMenuErrors.cs`)
 
@@ -636,6 +704,20 @@ All error messages are defined as static `Error` instances in aggregate-specific
 | `Uom.NotFound` | Khong tim thay don vi tinh. | NotFound |
 | `Uom.CodeDuplicate` | Ma don vi tinh da ton tai. | Conflict |
 | `Uom.InUse` | Khong xoa duoc vi don vi tinh dang duoc su dung boi Hang hoa. Hay doi don vi tinh cua cac Hang hoa truoc. | Conflict |
+
+### 7.6 BOM Line Errors (`BomLineErrors.cs`)
+
+| Code | Message | Type |
+|---|---|---|
+| `BomLine.NotFound` | Không tìm thấy dòng công thức. | NotFound |
+| `BomLine.DuplicateMaterial` | Nguyên liệu này đã có trong công thức. | Conflict |
+| `BomLine.SellableItemNotFound` | Hàng hoá bán không tồn tại. | NotFound |
+| `BomLine.MaterialItemNotFound` | Nguyên liệu không tồn tại. | NotFound |
+| `BomLine.SameItem` | Hàng hoá bán và nguyên liệu không thể giống nhau. | BadRequest |
+| `BomLine.MaterialMustBeStockable` | Nguyên liệu phải là item có IsStockable. | BadRequest |
+| `BomLine.MaterialNotRawMaterial` | Nguyên liệu phải thuộc nhóm Nguyên vật liệu. | BadRequest |
+| `BomLine.MaterialAlreadyHasRecipe` | Nguyên liệu này đã là SellableItem của 1 BOM khác — không được dùng làm nguyên liệu. | Conflict |
+| `BomLine.InvalidMaterialUom` | Đơn vị tính phải là đơn vị cơ bản của nguyên liệu hoặc một quy đổi đã đăng ký. | BadRequest |
 
 ---
 
@@ -729,6 +811,7 @@ All FE components reside in `NextERP/components/windows/` and use Syncfusion EJ2
 | WinChoice | `WinChoice.tsx` | `choiceCategoriesApi` | Grid with inline edit, ItemPickerDialog for modifier assignment |
 | WinSetMenu | `WinSetMenu.tsx` | `itemsApi`, `choiceCategoriesApi`, `setMenuApi` | Dual grid layout: item grid (filter by SET_MENU/non-SET_MENU) + detail grid |
 | WinAreaMenuCategory | `WinAreaMenuCategory.tsx` | `areaMenuCategoriesApi`, `categoriesApi` | Dual grid: Area list + category checkbox tree |
+| WinRecipe | `WinRecipe.tsx` | `itemsApi` (via `ListRecipeItems`, `SetItemRecipe`), `bomLinesApi` | Dual-panel: left grid (items split by HasRecipe flag) + right panel (BOM line editor). Items are pre-filtered to only show eligible candidates |
 | ItemPickerDialog | `components/menu/ItemPickerDialog.tsx` | `itemsApi` (filtered to HANG_BAN) | Searchable item picker modal |
 
 ### 9.2 FE API Layer
@@ -788,6 +871,11 @@ All write operations in Menu & Catalog bump `VersionScopes.Menu`. The Cashier an
 | `NextERP/AGENTS.md` | NextJS project conventions |
 | `src/Rpom.Domain/Menu/` | All menu domain entities |
 | `src/Rpom.Application/Items/` | Item CRUD handlers |
+| `src/Rpom.Application/Items/SetItemRecipe/` | Recipe flag toggle command |
+| `src/Rpom.Application/Items/ListRecipeItems/` | Recipe window list query |
+| `src/Rpom.Application/Items/ItemRecipeRules.cs` | Shared recipe flag guards |
+| `src/Rpom.Application/Lookups/GetBomMaterials/` | BOM material picker (raw-material root filter) |
+| `src/Rpom.Application/Items/CreateBomLine/` | BOM line creation (raw-material enforcement) |
 | `src/Rpom.Application/Categories/` | Category CRUD + tree helpers |
 | `src/Rpom.Application/ChoiceCategories/` | ChoiceCategory CRUD + SetModifiers |
 | `src/Rpom.Application/SetMenus/` | SetMenu upsert/get/delete |
@@ -799,3 +887,4 @@ All write operations in Menu & Catalog bump `VersionScopes.Menu`. The Cashier an
 | `NextERP/components/windows/WinSetMenu.tsx` | Set menu configuration UI |
 | `NextERP/components/windows/WinUom.tsx` | Uom management UI |
 | `NextERP/components/windows/WinAreaMenuCategory.tsx` | Area menu category assignment UI |
+| `NextERP/components/windows/WinRecipe.tsx` | Recipe management window |

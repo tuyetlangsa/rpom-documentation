@@ -123,6 +123,8 @@ BomLine
 - Self-ref junction: Item ↔ Item. No separate Recipe table — the recipe **is** the set of BomLine rows for a given `SellableItemId`.
 - `SellableItem.HasRecipe` must be `true` (application-enforced, no DB FK to enforce this).
 - `MaterialItem.IsStockable` must be `true`, `MaterialItem.HasRecipe` must be `false` (avoid chaining).
+- **`MaterialItem` must sit under the `NGUYEN_VAT_LIEU` category root** (`CreateBomLine.cs`, error `BomLine.MaterialNotRawMaterial`). Stockable-and-recipe-free does not identify an ingredient on its own: a canned drink is both, yet it is sold rather than cooked with. The root is the same signal `CreateItem` uses to decide an item is not sellable, resolved through `ItemCategoryRules.IsUnderRootAsync` against the item's MAIN category.
+  Added 2026-08-14. Before that the picker offered every stockable item — measured on the demo database, **28 of the 31 on offer were HANG_BAN** (7Up lon, Bia Heineken lon, Ba chỉ heo nướng…) and only 3 were real materials. No stored `BomLine` had actually used one (0 of 59), so no data cleanup was needed.
 
 **Unique index:** `(SellableItemId, MaterialItemId)` — no duplicate material in a recipe.  
 **File:** `src/Rpom.Infrastructure/Database/Configurations/Inventory/BomLineConfiguration.cs`
@@ -398,7 +400,7 @@ ItemAreaLock
 
 | Purpose | Handler | Endpoint |
 |---|---|---|
-| Items valid as BOM material (IsStockable=true && HasRecipe=false) | `GetBomMaterials` (`src/Rpom.Application/Lookups/GetBomMaterials/GetBomMaterials.cs`) | `GET /api/lookups/bom-materials?search=` |
+| Items valid as BOM material (IsStockable && !HasRecipe && under NGUYEN_VAT_LIEU) | `GetBomMaterials` (`src/Rpom.Application/Lookups/GetBomMaterials/GetBomMaterials.cs`) | `GET /api/lookups/bom-materials?search=` |
 | All stockable items (IsStockable=true) with current stock | `GetStockableItems` (`src/Rpom.Application/Lookups/GetStockableItems/GetStockableItems.cs`) | `GET /api/lookups/stockable-items?search=&lowStock=` |
 
 ---
@@ -557,7 +559,7 @@ FE: `StockAlertTab` (`components/reports/StockAlertTab.tsx`) — tab inside WinR
 | Class | File | Codes |
 |---|---|---|
 | `StockMovementErrors` | `src/Rpom.Domain/Inventory/StockMovementErrors.cs` | `ItemNotFound`, `ItemNotStockable`, `QuantityNotPositive`, `InvalidUom` |
-| `BomLineErrors` | `src/Rpom.Domain/Inventory/BomLineErrors.cs` | `NotFound`, `DuplicateMaterial`, `SellableItemNotFound`, `MaterialItemNotFound`, `SameItem`, `MaterialMustBeStockable`, `MaterialAlreadyHasRecipe`, `InvalidMaterialUom` |
+| `BomLineErrors` | `src/Rpom.Domain/Inventory/BomLineErrors.cs` | `NotFound`, `DuplicateMaterial`, `SellableItemNotFound`, `MaterialItemNotFound`, `SameItem`, `MaterialMustBeStockable`, `MaterialAlreadyHasRecipe`, `MaterialNotRawMaterial`, `InvalidMaterialUom` |
 | `ItemUomConversionErrors` | `src/Rpom.Domain/Inventory/ItemUomConversionErrors.cs` | `NotFound`, `DuplicateUom`, `SameAsBaseUom` |
 
 ---

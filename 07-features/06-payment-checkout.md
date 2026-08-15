@@ -1,6 +1,6 @@
 # 06 — Payment & Checkout
 
-> **Source-code verified 2026-08-09.** Every claim traces to a specific file:line.
+> **Source-code verified 2026-08-15.** Every claim traces to a specific file:line.
 
 ## 1. Overview
 
@@ -875,6 +875,87 @@ Two variants exist:
 
 Both support two methods: `CASH` ("Tien mat") and `QR` ("Quet ma QR"). Both respect `canSelectCash` / `canSelectQr` based on the user's permissions.
 
+### 11.4 Discount Picker on QR Screen (2026-08-08)
+
+The discount picker (`PaymentVoucherSection`) is now available on the QR payment screen, not just the cash screen. Previously, the cashier could only apply a discount policy from the cash method tab; now the same picker renders inside the QR-specific sidebar during the **amount entry phase** only.
+
+**Behaviour** (`QrPaymentScreen.tsx:183-268`):
+1. On mount, the screen loads all active discount policies via `discountPolicyService.listDiscountPolicies` (`QrPaymentScreen.tsx:186-207`).
+2. The cashier selects a policy → two-step Remove→Apply logic: if a different policy is already applied, it is removed first, then the new one is applied (`QrPaymentScreen.tsx:210-268`).
+3. The picker renders inside `PaymentQrSummarySidebar` only in the `'amount'` phase (`QrPaymentScreen.tsx:762-781`). Once a QR code is created (waiting/polling phase), the picker is **hidden** to prevent the customer from scanning a stale QR total.
+
+**Key design rule**: the voucher slot is locked once a QR is pending — changing the discount at that point would leave the customer scanning a stale amount. Comment at `QrPaymentScreen.tsx:778` documents this explicitly.
+
+**Files**: `QrPaymentScreen.tsx`, `PaymentVoucherSection.tsx`, `PaymentQrSummarySidebar.tsx` (in `PaymentSummarySidebar.tsx:280-343`), `discountPolicyService.ts`, `cashierTicketService.ts:574-597`.
+
+### 11.5 Ticket Audit Log Modal in Payment Screens (2026-08-08)
+
+An audit log modal (`TicketAuditLogModal`) is now wired into both cash and QR payment screens, allowing the cashier to view the full history of actions on a ticket without leaving the payment flow.
+
+**Component** (`TicketAuditLogModal.tsx`): A fixed overlay with a timeline UI that calls `getTicketAuditLog(ticketId)` on open. Maps 25+ action codes (OPEN, SEND_KITCHEN, CART_ADD, PAYMENT_CASH, PAYMENT_QR, etc.) to Vietnamese labels with colour-coded badges.
+
+**Integration in payment screens**:
+- Both `CashPaymentScreen.tsx:71,618-622` and `QrPaymentScreen.tsx:145,746-750` manage `showAuditLog` state and render the modal.
+- The `onHistory` callback is passed through `PaymentWorkspaceLayout` → `PaymentActionBar` (`PaymentActionBar.tsx:42,97`).
+- The "Lịch sử thao tác" button (label at `PaymentActionBar.tsx:16`, icon `forum`, orange badge) is permission-gated via `PERMISSIONS.TICKET_AUDIT_LOG` (`ticket:audit_log`, `PaymentActionBar.tsx:59,72`).
+
+**Non-modal path**: the same audit data is also accessible as an "audit" tab in `TicketDetailPanel.tsx` on the TicketListPage, using a table layout with columns Thời gian / Thao tác / Người thực hiện / Tóm tắt.
+
+**API**: `GET /api/cashier/tickets/{ticketId}/audit-log` → returns `TicketAuditLogEntry[]` (`cashierTicketService.ts:561-571`).
+
+### 11.6 Block "In hóa đơn" Until Bill Is Settled (2026-08-10)
+
+The print-invoice button in the action bar is now **disabled** until the ticket is fully paid. Previously, the cashier could print the final invoice even with an outstanding balance.
+
+**Guard** (`CashPaymentScreen.tsx:74-77`, `QrPaymentScreen.tsx:148-151`):
+```
+billSettled = (isFullyPaid ?? remaining <= 0) && remainingAmount <= 0 && !hasPendingPayment
+```
+This mirrors the canonical check in `SharedTableLayout.tsx:108-113` (the `finishTicket` guard) to keep the "Kết thúc" and "In hóa đơn" buttons consistent.
+
+**UI behaviour** (`PaymentActionBar.tsx:69-70,81-83`):
+- When `billSettled = false`: button is disabled, tooltip shows "Phiếu chưa thanh toán đủ — không in được hoá đơn".
+- When `billSettled = true`: button is enabled and clickable.
+
+**Props chain**: `CashPaymentScreen`/`QrPaymentScreen` → `PaymentWorkspaceLayout` (`autoPrintOnClose`, `billSettled` props, `PaymentWorkspaceLayout.tsx:13-15,30-31,61-62`) → `PaymentActionBar`.
+
+### 11.7 Rename "In kết thúc" to "In hóa đơn" + Auto-Print Hiding (2026-08-10)
+
+The action bar button previously labelled **"In kết thúc"** (Print & finish) has been renamed to **"In hóa đơn"** (Print invoice) at `PaymentActionBar.tsx:21`.
+
+**Auto-print hiding**: when the POS setting `autoPrintOnClose` is `true` (fetched from `GET /api/cashier/pos-settings`, `CashPaymentScreen.tsx:122-131`, `QrPaymentScreen.tsx:179-180`), closing a ticket already enqueues the final bill automatically. In that mode, the "In hóa đơn" button is **filtered out entirely** from the ACTIONS array (`PaymentActionBar.tsx:64`) so the cashier cannot print a duplicate.
+
+**PosSettings contract** (`printService.ts:79-81`):
+```ts
+autoPrintOnClose: boolean
+// When true, closing a ticket already enqueues the final bill —
+// the POS then hides its standalone In hóa đơn button so the cashier cannot print a duplicate.
+```
+
+### 11.8 Cash Receipt / Payment Voucher Screen (2026-08-10)
+
+A new standalone screen for managing cash receipts (Phiếu thu) and payment vouchers (Phiếu chi) has been added to the cashier module.
+
+**Route**: `/phieu-thu-chi` (`routes.ts:31`, `CashierSubNav.tsx:10` — tab label "Phiếu thu/chi", icon `account_balance_wallet`).
+
+**Page** (`CashDocumentPage.tsx`): List view with filters (direction, status, date range) and a totals bar showing receive/payment/net amounts (VOIDED documents excluded from totals). Includes a create modal (`CashDocumentModal.tsx`) that loads document types from `/api/lookups/document-types?direction=`, accepts amount (digits-only, VND), party name, and description.
+
+**Service** (`cashDocumentService.ts`): 6 API functions — `listCashDocuments`, `getCashDocument`, `createReceive`, `createPayment`, `voidCashDocument`, `getDocumentTypes`. Types: `CashDocumentDirection` (RECEIVE/PAYMENT), `CashDocumentStatus` (ACTIVE/VOIDED), `CashDocument`, `DocumentTypeOption`, `CreateCashDocumentPayload`, `ListCashDocumentsParams`.
+
+**Permissions** (`permissions.ts:50-53`):
+| Permission | Code |
+|---|---|
+| View documents | `cash_document:view` |
+| Create receipt (Phiếu thu) | `cash_document:create_receive` |
+| Create voucher (Phiếu chi) | `cash_document:create_payment` |
+| Void document | `cash_document:void` |
+
+**Module access** (`moduleAccess.ts:36-37`): `CASHIER_CASH_DOCUMENTS` reuses the `cashier.cash_drawer` page code — documents are tied to the cash drawer session, same business group as clock-in/out.
+
+**Shift review integration** (`ShiftReviewPanel.tsx:196-203`): The shift-end review table now shows "Phiếu thu" (+totalReceive, green) and "Phiếu chi" (−totalPayment, red) summary rows.
+
+**Files**: `CashDocumentPage.tsx`, `CashDocumentModal.tsx`, `cashDocumentService.ts`, `routes.ts`, `CashierSubNav.tsx`, `moduleAccess.ts`, `ShiftReviewPanel.tsx`.
+
 ---
 
 ## 12. SePay QR Gateway Implementation
@@ -1034,8 +1115,13 @@ The webhook endpoint `AllowAnonymous()` delegates authentication to the HMAC-SHA
 | `payment:cancel_pending` | `POST /payments/{id}/cancel` | Huy QR pending |
 | `payment:delete_record` | `DELETE /payments/{id}` | Xoa giao dich TM |
 | `ticket:view_detail` | `GET /payments`, `GET /payments/{id}/status` | Payment history view |
-| `ticket:close` | `POST /tickets/{id}/close` | Ket thuc / In & ket thuc |
-| `order:send_kitchen` | `POST /discount-policy`, `DELETE /discount` | Ap dung/chinh sach giam |
+| `ticket:close` | `POST /tickets/{id}/close` | Ket thuc / In hóa đơn |
+| `ticket:audit_log` | `GET /cashier/tickets/{id}/audit-log` | "Lịch sử thao tác" button in PaymentActionBar |
+| `ticket:apply_discount` | `POST /discount-policy`, `DELETE /discount` | Ap dung/chinh sach giam (both cash & QR screens) |
+| `cash_document:view` | `GET /cashier/cash-documents` | Phiếu thu/chi list view |
+| `cash_document:create_receive` | `POST /cashier/cash-documents/receive` | Tạo phiếu thu |
+| `cash_document:create_payment` | `POST /cashier/cash-documents/payment` | Tạo phiếu chi |
+| `cash_document:void` | `POST /cashier/cash-documents/{id}/void` | Hủy phiếu thu/chi |
 | `order_item:refund_line` | `POST /order-items/{id}/refund-line` | Tra hang (damaged dish) |
 | `einvoice:view` | `GET /cashier/einvoices`, `/einvoice/{id}`, `/detail`, `/pdf` | E-invoice list / status / PDF |
 | `einvoice:update_buyer` | `GET /cashier/einvoice/lookup`, `PUT /einvoice/{id}/buyer` | Tra MST / sua thong tin nguoi mua |
@@ -1114,3 +1200,12 @@ Every handler that mutates payment or discount data calls the appropriate servic
 | CashPaymentScreen (FE) | `Operations-Management-System-FE/src/components/CashPaymentScreen/CashPaymentScreen.tsx` |
 | Payment workspace components (FE) | `Operations-Management-System-FE/src/components/PaymentWorkspace/*.tsx` |
 | PaymentActionBar (FE) | `Operations-Management-System-FE/src/components/PaymentActionBar/PaymentActionBar.tsx` |
+| TicketAuditLogModal (FE) | `Operations-Management-System-FE/src/components/TicketAuditLogModal/TicketAuditLogModal.tsx` |
+| QrPaymentScreen (FE) | `Operations-Management-System-FE/src/components/QrPaymentScreen/QrPaymentScreen.tsx` |
+| CashDocumentPage (FE) | `Operations-Management-System-FE/src/pages/CashDocumentPage/CashDocumentPage.tsx` |
+| CashDocumentModal (FE) | `Operations-Management-System-FE/src/pages/CashDocumentPage/CashDocumentModal.tsx` |
+| cashDocumentService (FE) | `Operations-Management-System-FE/src/services/cashDocumentService.ts` |
+| PaymentVoucherSection (FE) | `Operations-Management-System-FE/src/components/PaymentWorkspace/PaymentVoucherSection.tsx` |
+| PaymentQrSummarySidebar (FE) | `Operations-Management-System-FE/src/components/PaymentWorkspace/PaymentSummarySidebar.tsx` (lines 280-343) |
+| printService / PosSettings (FE) | `Operations-Management-System-FE/src/services/printService.ts` |
+| ShiftReviewPanel (FE) | `Operations-Management-System-FE/src/components/ClockInPanel/ShiftReviewPanel.tsx` |
