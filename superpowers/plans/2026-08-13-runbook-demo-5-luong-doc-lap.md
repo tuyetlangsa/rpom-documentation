@@ -121,7 +121,7 @@ Không tạo lại các resource ở mục này. Dùng `owner / 123` để kiể
 
 | Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
 |---|---|---|---|---|
-| NextERP; OMS | `owner / 123`; `cashier02 / 123`; `cashier01 / 123` | NextERP `Bàn / Phòng / Máy` > `Máy POS bán hàng`; OMS `/cau-hinh-may-pos` | Mở hai máy đã seed `POS-QUAY-TRUNG-TAM-01` và `POS-QUAY-TRUNG-TAM-02`; lấy token tương ứng và nhập vào hai browser profile `CASHIER-01`, `CASHIER-OPS` | Hai máy active; mỗi cashier profile có token riêng, không tạo POS mới và không dùng chung token. |
+| NextERP; OMS | `owner / 123`; `cashier02 / 123`; `cashier01 / 123` | NextERP `Bàn / Phòng / Máy` > `Máy POS bán hàng`; OMS `/cau-hinh-may-pos` | Mở hai máy đã seed `POS-THU-NGAN-01` và `POS-THU-NGAN-02`; lấy token tương ứng và nhập vào hai browser profile `CASHIER-01`, `CASHIER-OPS` | Hai máy active; mỗi cashier profile có token riêng, không tạo POS mới và không dùng chung token. |
 | OMS Thu ngân | `cashier01 / 123` | Chọn `Thu ngân` → `Quầy Trung Tâm` → `Vào ca` | Chọn ca khớp giờ bảo vệ; tại mệnh giá `500.000` nhập số lượng `2` (tiền đầu ca `1.000.000đ`) → `Vào ca` | Drawer `cashier01` OPEN; `CASHIER-OPS` đang ở `Sơ đồ bàn`, không có panel mở hoặc khóa bàn. |
 
 ### 4.6. Cấu hình ATC

@@ -1,6 +1,6 @@
 # Production Presentation Baseline Seeding Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Build an explicitly enabled, production-safe presentation baseline seeder that creates the approved restaurant master data, deterministic menu IDs, pricing, semantic BOMs and opening inventory without creating operational transactions or changing the existing ATC SQL scripts.
 
@@ -71,7 +71,7 @@ Documentation/config:
 - Produces: `SeedExecutionPolicy.ShouldRunPresentation(bool presentationEnabled) : bool`.
 - Preserves: `SeedExecutionPolicy.ShouldRunDemo(string environmentName, bool demoEnabled) : bool`.
 
-- [ ] **Step 1: Write failing policy tests**
+- [x] **Step 1: Write failing policy tests**
 
 Add these cases:
 
@@ -91,7 +91,7 @@ public void SeedOptions_PresentationBaseline_DefaultsToFalse()
 }
 ```
 
-- [ ] **Step 2: Run the focused tests and confirm RED**
+- [x] **Step 2: Run the focused tests and confirm RED**
 
 Run:
 
@@ -102,7 +102,7 @@ dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
 
 Expected: compile failure because `PresentationBaseline` and `ShouldRunPresentation` do not exist.
 
-- [ ] **Step 3: Add the minimal option and policy**
+- [x] **Step 3: Add the minimal option and policy**
 
 Implement:
 
@@ -118,11 +118,11 @@ public static bool ShouldRunPresentation(bool presentationEnabled) => presentati
 
 Do not weaken the Production exception inside `ShouldRunDemo`.
 
-- [ ] **Step 4: Run focused tests and confirm GREEN**
+- [x] **Step 4: Run focused tests and confirm GREEN**
 
 Run the command from Step 2. Expected: all `SeedExecutionPolicyTests` pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/SeedOptions.cs \
@@ -149,7 +149,7 @@ git commit -m "feat: add presentation baseline seed flag"
   - `BomSpec(string SellableItemCode, string MaterialCode, decimal Quantity, string UomCode)`.
 - Produces static read-only collections `Stations`, `Counters`, `SellableItems`, `Materials`, `BomLines` and `AtcItemIds`.
 
-- [ ] **Step 1: Write failing contract tests**
+- [x] **Step 1: Write failing contract tests**
 
 Tests must assert exact high-risk contract values:
 
@@ -202,7 +202,7 @@ public void EveryRecipeHasSemanticBomAndEveryBomMaterialExists()
 }
 ```
 
-- [ ] **Step 2: Run focused tests and confirm RED**
+- [x] **Step 2: Run focused tests and confirm RED**
 
 ```bash
 dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
@@ -211,7 +211,7 @@ dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
 
 Expected: compile failure because `PresentationSeedCatalog` does not exist.
 
-- [ ] **Step 3: Implement the catalog records and exact arrays**
+- [x] **Step 3: Implement the catalog records and exact arrays**
 
 Use the exact topology, 57 sellable rows, prices and recipe quantities from design sections 5–14. Use explicit literals; no loops that derive price, ID, material selection or BOM quantity from random values.
 
@@ -233,11 +233,11 @@ The snippet fixes the record shape and the first three ATC literals. The impleme
 
 Material codes must be stable uppercase Vietnamese-independent identifiers such as `NVL_THIT_BO_THAN`, `NVL_BANH_PHO_TUOI`, `NVL_NUOC_DUNG_BO`, `NVL_GAO_ST25`. `NVL_GAO_ST25` has opening `10m`, threshold `2m`, base `kg` and no BOM reference.
 
-- [ ] **Step 4: Run contract tests and confirm GREEN**
+- [x] **Step 4: Run contract tests and confirm GREEN**
 
 Run the command from Step 2. Expected: all contract tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation/PresentationSeedCatalog.cs \
@@ -259,7 +259,7 @@ git commit -m "feat: define presentation seed catalog"
 - Produces: `PresentationRestaurantSeeder.SeedAsync(CancellationToken ct = default) : Task`.
 - Produces database rows for shifts, UOMs, three stations, two counters, four areas, 23 tables, seven reasons and two POS terminals.
 
-- [ ] **Step 1: Extend the test host registration and write failing topology tests**
+- [x] **Step 1: Extend the test host registration and write failing topology tests**
 
 Register `PresentationRestaurantSeeder` as scoped and add `RunPresentationRestaurantAsync()` to a fresh essential-only host. Assert:
 
@@ -288,7 +288,7 @@ public async Task OperationalLookups_ContainExactRequiredRows()
 }
 ```
 
-- [ ] **Step 2: Run focused tests and confirm RED**
+- [x] **Step 2: Run focused tests and confirm RED**
 
 ```bash
 dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
@@ -297,7 +297,7 @@ dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
 
 Expected: compile failure because the restaurant seeder/fixture methods do not exist.
 
-- [ ] **Step 3: Implement create-or-verify helpers and topology seeding**
+- [x] **Step 3: Implement create-or-verify helpers and topology seeding**
 
 Use `ApplicationDbContext` and `IDateTimeProvider` as scoped dependencies. Each row follows:
 
@@ -311,11 +311,11 @@ private static void VerifyEqual<T>(T actual, T expected, string label)
 
 Create the three shifts, 13 UOMs, station rows, hierarchy, reasons and POS terminals. Existing natural keys must be verified and never updated. A new table starts `AVAILABLE`, active, with the exact seat counts from the catalog (`T/SV=4`, `VIP/PR=6`).
 
-- [ ] **Step 4: Run focused tests and confirm GREEN**
+- [x] **Step 4: Run focused tests and confirm GREEN**
 
 Run the command from Step 2. Expected: topology and supporting lookup tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation/PresentationRestaurantSeeder.cs \
@@ -339,7 +339,7 @@ git commit -m "feat: seed presentation restaurant topology"
 - Produces roots, leaf categories, 57 sellable items, one main category per item and four root area-menu mappings.
 - Produces: `PresentationMenuSeeder.SynchronizeItemIdentityAsync(CancellationToken ct) : Task`.
 
-- [ ] **Step 1: Write failing menu contract tests**
+- [x] **Step 1: Write failing menu contract tests**
 
 Add integration assertions:
 
@@ -372,11 +372,11 @@ public async Task Menu_HasExactCatalogAndFourAreaMappings()
 }
 ```
 
-- [ ] **Step 2: Run focused tests and confirm RED**
+- [x] **Step 2: Run focused tests and confirm RED**
 
 Run the Task 3 focused command. Expected: assertions fail because categories/items are absent.
 
-- [ ] **Step 3: Implement category paths and explicit item IDs**
+- [x] **Step 3: Implement category paths and explicit item IDs**
 
 For a new item, set `Id = spec.Id` explicitly and create exactly one main category. For an existing code, verify ID/name/UOM/VAT/flags/station/prep instead of updating it. For an occupied fixed ID, throw.
 
@@ -388,15 +388,15 @@ await db.Database.ExecuteSqlRawAsync(
     "GREATEST((SELECT COALESCE(MAX(id), 1) FROM public.items), 1), true)", ct);
 ```
 
-- [ ] **Step 4: Run focused tests and confirm GREEN**
+- [x] **Step 4: Run focused tests and confirm GREEN**
 
 Expected: exact ATC and operation routing, 57 items, four area mappings and null SetMenu pass.
 
-- [ ] **Step 5: Add a sequence test**
+- [x] **Step 5: Add a sequence test**
 
 Insert a normal item without an explicit ID after seeding and assert its ID is greater than 143, then remove it inside the test transaction/context cleanup.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation/PresentationMenuSeeder.cs \
@@ -419,7 +419,7 @@ git commit -m "feat: seed deterministic presentation menu"
 - Produces: `PresentationPricingSeeder.SeedAsync(CancellationToken ct = default) : Task`.
 - Produces `PT-NIEM-YET`, `PV-NIEM-YET`, 57 entries, `GIAM10`, `GIAM100`.
 
-- [ ] **Step 1: Write failing pricing tests**
+- [x] **Step 1: Write failing pricing tests**
 
 ```csharp
 [Fact]
@@ -445,21 +445,21 @@ public async Task Discounts_HaveOnlyTheApprovedAutomaticPolicies()
 }
 ```
 
-- [ ] **Step 2: Run focused tests and confirm RED**
+- [x] **Step 2: Run focused tests and confirm RED**
 
 Expected: no price table and no presentation discount policies.
 
-- [ ] **Step 3: Implement fixed pricing and discount conditions**
+- [x] **Step 3: Implement fixed pricing and discount conditions**
 
 Create one unbounded all-area variant. Create one price entry per catalog item using `spec.Price`; `IsVatIncluded=false`. Seed `GIAM10` conditions `(200000, PERCENT, 10)` and `(500000, PERCENT, 15)`, plus `GIAM100` `(1000000, FIXED, 100000)`.
 
 Existing rows must be verified field-by-field. Do not call or reuse `DemoPricingSeeder`.
 
-- [ ] **Step 4: Run focused tests and confirm GREEN**
+- [x] **Step 4: Run focused tests and confirm GREEN**
 
 Expected: both tests pass and every entry price matches its catalog spec.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation/PresentationPricingSeeder.cs \
@@ -482,7 +482,7 @@ git commit -m "feat: seed presentation pricing and discounts"
 - Consumes: `IStockMovementService.CreateManualAsync(...)`.
 - Produces: materials, per-item `g/ml` conversions, explicit BOM lines, low-stock thresholds and opening STOCK_IN movements.
 
-- [ ] **Step 1: Write failing inventory tests**
+- [x] **Step 1: Write failing inventory tests**
 
 ```csharp
 [Fact]
@@ -510,19 +510,19 @@ public async Task Inventory_GaoSt25StartsIsolatedAtTenKg()
 }
 ```
 
-- [ ] **Step 2: Run focused tests and confirm RED**
+- [x] **Step 2: Run focused tests and confirm RED**
 
 Expected: material, BOM and stock assertions fail.
 
-- [ ] **Step 3: Implement materials and conversions**
+- [x] **Step 3: Implement materials and conversions**
 
 Create each material by code under its approved material category. For base `kg`, create active `g` conversion with factor `0.001m`; for base `l`, create active `ml` conversion with factor `0.001m`; create no fake conversion for `qua`, `lon` or `chai`.
 
-- [ ] **Step 4: Implement exact BOM rows**
+- [x] **Step 4: Implement exact BOM rows**
 
 Resolve item/material/UOM IDs by code and insert each `BomSpec` exactly once. Verify existing `(SellableItemId, MaterialItemId)` rows match quantity, UOM and active status. No RNG is allowed.
 
-- [ ] **Step 5: Implement opening stock through the domain service**
+- [x] **Step 5: Implement opening stock through the domain service**
 
 For each stockable item with zero stock movements:
 
@@ -539,15 +539,15 @@ await stockMovementService.CreateManualAsync(
 
 If any movement exists, skip opening stock for that item. Set `LowStockThreshold` from the explicit material/item spec before creating the movement.
 
-- [ ] **Step 6: Run focused tests and confirm GREEN**
+- [x] **Step 6: Run focused tests and confirm GREEN**
 
 Expected: semantic BOM, conversion and 10kg isolation tests pass.
 
-- [ ] **Step 7: Add idempotent stock assertion**
+- [x] **Step 7: Add idempotent stock assertion**
 
 Run the inventory stage a second time and assert stock movement counts and `ItemStock.CurrentQty` values are unchanged.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation/PresentationInventorySeeder.cs \
@@ -575,11 +575,11 @@ git commit -m "feat: seed semantic presentation inventory"
 - Produces: `PresentationBaselineSeeder.SeedAsync(CancellationToken ct = default) : Task`.
 - Startup consumes `SeedExecutionPolicy.ShouldRunPresentation(seedOptions.PresentationBaseline)`.
 
-- [ ] **Step 1: Write failing orchestration/idempotency tests**
+- [x] **Step 1: Write failing orchestration/idempotency tests**
 
 Create a `PresentationSeedFixture` that migrates, runs essential seed and then runs the baseline orchestrator. Assert a second baseline run leaves counts unchanged for counters, areas, tables, items, BOMs, price entries, policies and stock movements.
 
-- [ ] **Step 2: Write failing conflict rollback test**
+- [x] **Step 2: Write failing conflict rollback test**
 
 On an essential-only database, insert a temporary UOM and then item ID 5 with code `XUNG_DOT_ID_5`, run the baseline and assert:
 
@@ -591,7 +591,7 @@ await act.Should().ThrowAsync<InvalidOperationException>()
     "preflight/transaction must not leave a partial restaurant baseline");
 ```
 
-- [ ] **Step 3: Run focused tests and confirm RED**
+- [x] **Step 3: Run focused tests and confirm RED**
 
 ```bash
 dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
@@ -600,13 +600,13 @@ dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
 
 Expected: missing orchestrator/validator or partial state behavior.
 
-- [ ] **Step 4: Implement preflight and post-validation**
+- [x] **Step 4: Implement preflight and post-validation**
 
 Preflight checks all explicit IDs and code ownership before writes. Post-validation implements section 18 of the approved design: topology counts, routing exclusivity, catalog count, valid BOM/UOM, price coverage, exactly two approved policies, absence of stage-created objects, POS uniqueness and sequence position.
 
 `requirePristineOpeningStock=true` is used on the initial transaction and integration fixture; rerun idempotency may pass false so legitimate post-demo movement does not become a configuration conflict.
 
-- [ ] **Step 5: Implement the transaction orchestrator**
+- [x] **Step 5: Implement the transaction orchestrator**
 
 ```csharp
 public async Task SeedAsync(CancellationToken ct = default)
@@ -633,15 +633,15 @@ public async Task SeedAsync(CancellationToken ct = default)
 
 If rerunning immediately is a supported path, compute `requirePristineOpeningStock` before the transaction by checking whether presentation opening movements already exist, rather than hardcoding true.
 
-- [ ] **Step 6: Register scoped services and wire Program startup**
+- [x] **Step 6: Register scoped services and wire Program startup**
 
 Register all presentation stages with `AddScoped`. In `Program.cs`, create a fresh async scope and resolve `PresentationBaselineSeeder` only when the flag is true. Do not resolve it from the root provider.
 
-- [ ] **Step 7: Run focused tests and confirm GREEN**
+- [x] **Step 7: Run focused tests and confirm GREEN**
 
 Run the command from Step 3. Expected: all presentation integration/conflict/idempotency tests pass.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/Rpom.Infrastructure/Database/Seeding/Presentation \
@@ -667,7 +667,7 @@ git commit -m "feat: orchestrate production presentation baseline"
 - Compose maps `/etc/rpom/prod.env` variable `Seed__PresentationBaseline` into API environment.
 - Runbook consumes the seeded master-data contract and retains only OMS transaction preparation.
 
-- [ ] **Step 1: Write a failing static deployment assertion**
+- [x] **Step 1: Write a failing static deployment assertion**
 
 Run:
 
@@ -677,7 +677,7 @@ rg -n 'Seed__PresentationBaseline.*false' compose.prod.yaml scripts/setup-env.sh
 
 Expected before implementation: no match.
 
-- [ ] **Step 2: Add false-by-default deployment wiring**
+- [x] **Step 2: Add false-by-default deployment wiring**
 
 In compose:
 
@@ -693,7 +693,7 @@ Seed__PresentationBaseline=false
 
 Add the same false line and first-run enable/disable instructions to the local deploy-config reference and README. Do not commit real secrets from `prod.env`.
 
-- [ ] **Step 3: Rewrite runbook preparation**
+- [x] **Step 3: Rewrite runbook preparation**
 
 Add a mandatory precondition that presentation baseline and `db-config` have completed. Remove manual ERP creation of `BN2`, tables, item routing, `CB_TRUA_VAN_PHONG`, its base price, `NVL_GAO_ST25`, gram conversion, opening 10kg and POS terminal records.
 
@@ -708,7 +708,7 @@ Retain these manual steps verbatim in meaning:
 - create `PV-VIP-UUDAI`, `Chọn nước dùng kèm`, Set Menu details and `UUDAI_VIP5` live;
 - run unchanged ATC SQL after the required OMS context exists.
 
-- [ ] **Step 4: Run static checks**
+- [x] **Step 4: Run static checks**
 
 ```bash
 rg -n 'Seed__PresentationBaseline|rpom-pos-thu-ngan-01-2026|rpom-pos-thu-ngan-02-2026' \
@@ -721,14 +721,14 @@ rg -n 'Tạo mới.*BN2|Tạo nhiều.*T08|Tạo mới Item.*NVL_GAO_ST25|Tạo 
 
 Expected: first command finds the new contract; second command has no obsolete preparation matches.
 
-- [ ] **Step 5: Commit backend deployment files**
+- [x] **Step 5: Commit backend deployment files**
 
 ```bash
 git add compose.prod.yaml scripts/setup-env.sh
 git commit -m "chore: wire presentation baseline deployment flag"
 ```
 
-- [ ] **Step 6: Commit tracked documentation only**
+- [x] **Step 6: Commit tracked documentation only**
 
 ```bash
 cd ../docs
@@ -750,7 +750,7 @@ git commit -m "docs: consume seeded presentation baseline in runbook"
 - Consumes the completed backend and runbook.
 - Produces evidence that the implementation satisfies the approved design.
 
-- [ ] **Step 1: Run formatting/diff checks**
+- [x] **Step 1: Run formatting/diff checks**
 
 ```bash
 git diff --check
@@ -759,7 +759,7 @@ dotnet format Rpom.slnx --verify-no-changes --no-restore
 
 Expected: no whitespace or formatting errors in changed code.
 
-- [ ] **Step 2: Run focused seed tests**
+- [x] **Step 2: Run focused seed tests**
 
 ```bash
 dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
@@ -768,7 +768,7 @@ dotnet test tests/Rpom.Application.Tests/Rpom.Application.Tests.csproj \
 
 Expected: all essential, demo and presentation seeding tests pass.
 
-- [ ] **Step 3: Run the full backend suite**
+- [x] **Step 3: Run the full backend suite**
 
 ```bash
 dotnet test Rpom.slnx
@@ -776,7 +776,7 @@ dotnet test Rpom.slnx
 
 Expected: Domain and Application test projects pass with zero failures.
 
-- [ ] **Step 4: Verify the ATC scripts are byte-for-byte untouched**
+- [x] **Step 4: Verify the ATC scripts are byte-for-byte untouched**
 
 ```bash
 git diff --exit-code -- scripts/atc_demo_seed.sql scripts/atc_demo_scenario.sql
@@ -784,7 +784,7 @@ git diff --exit-code -- scripts/atc_demo_seed.sql scripts/atc_demo_scenario.sql
 
 Expected: exit code 0 and no output.
 
-- [ ] **Step 5: Verify branch and scoped status in every repository**
+- [x] **Step 5: Verify branch and scoped status in every repository**
 
 ```bash
 git branch --show-current
@@ -795,7 +795,7 @@ git -C ../docs status --short
 
 Expected: both branches are `Long`; only pre-existing unrelated dirt and the intentionally ignored deploy-config reference remain.
 
-- [ ] **Step 6: Perform a fresh-eye code review**
+- [x] **Step 6: Perform a fresh-eye code review**
 
 Check every approved design section against implementation, specifically:
 
@@ -808,7 +808,7 @@ Check every approved design section against implementation, specifically:
 - errors identify the conflicting natural key/ID;
 - runbook no longer tells the presenter to recreate seeded master data.
 
-- [ ] **Step 7: Commit only review fixes, if any**
+- [x] **Step 7: Commit only review fixes, if any**
 
 Use focused commit messages matching the fixed subsystem. Do not create an empty “review” commit.
 

@@ -433,6 +433,38 @@ public interface IRoundingCacheInvalidator
 - Same idempotent pattern: insert missing keys only.
 - Seeds all 14 rounding keys from `RoundingKeys.Defaults` with default digit counts.
 
+### 7.3 Presentation Baseline Seeder
+
+**Files**: `src/Rpom.Infrastructure/Database/Seeding/Presentation/` (catalog + five stages + orchestrator)
+
+Opt-in master-data layer for the capstone presentation database. Unlike the demo seeder it is allowed
+in Production, but only when explicitly enabled.
+
+- **Flag**: `Seed:PresentationBaseline` (`SeedOptions.PresentationBaseline`), default `false`.
+  `compose.prod.yaml:55` maps `Seed__PresentationBaseline` with a `false` default;
+  `scripts/setup-env.sh:44` writes `false` into a new `/etc/rpom/prod.env`.
+- **Startup**: `Program.cs` resolves both seed decisions through
+  `SeedExecutionPolicy.Resolve(environment, demo, presentation)` before any seeder runs, so
+  `Seed:Demo=true` in Production aborts startup instead of leaving a half-built baseline.
+  The seeder is resolved from a fresh `AsyncServiceScope`, never the root provider.
+- **Contents**: `PresentationSeedCatalog.cs` is the single declarative source — 3 shifts, 13 UOMs,
+  3 kitchen stations (`BN`/`BN2`/`BL`), 2 counters × 2 areas, 23 tables, 7 cancellation reasons,
+  2 POS terminals (`POS-THU-NGAN-01/02`), 57 sellable items with fixed IDs, price table
+  `PT-NIEM-YET`/`PV-NIEM-YET`, auto discounts `GIAM10`/`GIAM100`, materials, BOM lines and
+  opening stock. No Ticket/Order/Payment/drawer/invoice rows are ever created.
+- **Atomicity**: `PresentationBaselineSeeder` runs preflight outside, then all five stages plus
+  postflight inside one transaction guarded by `pg_advisory_xact_lock` — concurrent API instances
+  serialize instead of both posting opening stock.
+- **Create-or-verify**: existing natural keys are verified field-by-field and never updated; a
+  conflict throws naming the offending code/ID. Opening stock is skipped for any item that already
+  has a stock movement, so a rerun never tops up or resets balances.
+- **Postflight invariants** (`PresentationValidationSeeder.cs`): 23 tables, exactly the 9 ATC IDs
+  route to `BN` (checked across *all* items, not just the catalog), 57 priced items, exactly
+  `GIAM10` + `GIAM100` auto-applying, and the live-demo objects (`PV-VIP-UUDAI`,
+  `Chọn nước dùng kèm`, `UUDAI_VIP5`, `CB_TRUA_VAN_PHONG` set menu) absent.
+- **Design/plan**: `docs/superpowers/specs/2026-08-15-production-presentation-baseline-seeding-design.md`,
+  `docs/superpowers/plans/2026-08-15-production-presentation-baseline-seeding.md`.
+
 ---
 
 ## 8. Config Codes Catalog
