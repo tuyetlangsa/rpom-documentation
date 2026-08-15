@@ -1,195 +1,115 @@
-# Runbook demo bảo vệ RPOM — 6 luồng độc lập trong 30 phút
+# Runbook bảo vệ RPOM — 5 luồng trong 30 phút
 
-**Mục tiêu:** Trình bày sáu luồng trong một buổi liên tục 30 phút, nhưng mọi data state vẫn phục hồi độc lập. Sale và các luồng vận hành đi qua `BN2 — Bếp Nóng 2`; `BN — Bếp Nóng` chỉ dành cho ATC.
+**Ngày dữ liệu báo cáo cố định:** `01/07/2026–31/07/2026`
 
-**Quy tắc khóa:** Không đổi tên `BN — Bếp Nóng`; không đưa món ATC sang `BN2`; không mở năm bàn ATC bằng OMS. Mọi preparation ngoài ATC thực hiện bằng UI NextERP/OMS, không dùng SQL.
+**Mật khẩu của toàn bộ tài khoản trình bày:** `123`
 
----
+**Máy trình bày:** Windows, chuyển cửa sổ bằng `Win+1` đến `Win+7`.
 
 ## 1. Timeline khóa cứng
 
-| Thời gian | Nội dung |
+| Thời gian | Luồng |
 |---|---|
-| 00:00–00:30 | Giới thiệu sáu luồng |
-| 00:30–09:30 | Luồng 1 — Sale end-to-end tại Bếp Nóng 2 |
-| 09:30–13:30 | Luồng 2 — ATC trên KDS Bếp Nóng |
-| 13:30–19:30 | Luồng 3 — Cấu hình bán hàng và kiểm chứng trên POS |
-| 19:30–22:00 | Luồng 4 — Kho và quy đổi đơn vị |
-| 22:00–25:30 | Luồng 5 — Ghép phiếu và trả món |
-| 25:30–29:30 | Luồng 6 — Báo cáo và AI |
-| 29:30–30:00 | Kết luận |
+| `00:00–00:30` | Mở đầu |
+| `00:30–09:30` | 1 — Sale end-to-end, xen phần giới thiệu ATC |
+| `09:30–17:30` | 2 — Choice Category, Set Menu, bảng giá theo khu, giảm giá manual |
+| `17:30–21:30` | 3 — Trả một món DONE và hoàn nguyên liệu |
+| `21:30–25:00` | 4 — Reservation và check-in mở phiếu |
+| `25:00–29:30` | 5 — Báo cáo tháng 7 và AI |
+| `29:30–30:00` | Kết luận |
 
-Sáu đoạn là một phần trình bày liên tục; trạng thái dữ liệu của từng đoạn phải độc lập và có thể phục hồi mà không phá đoạn khác. ATC đứng ngay sau Sale để chứng minh hai hàng đợi bếp độc lập.
+Nếu chậm nhịp, không cắt Sale. Cắt bớt thao tác xem tab báo cáo theo thứ tự: `Ca làm việc`, `Danh mục`, `Danh sách phiếu`.
 
-## 2. Cửa sổ Windows cố định
+## 2. Những gì giữ nguyên và phần mới duy nhất
 
-Đặt Windows ở chế độ `Duplicate`, ghim đúng bảy entry dưới đây, và đóng ứng dụng không dùng. Chỉ chuyển cảnh bằng `Win+1` đến `Win+7`; không dùng `Alt+Tab` vì thứ tự cửa sổ có thể thay đổi.
+### Giữ nguyên toàn bộ master data đã seed
 
-| Phím | Profile/cửa sổ | Tài khoản | Trạng thái đầu |
-|---|---|---|---|
-| `Win+1` | PowerPoint | — | Slide tổng quan sáu luồng |
-| `Win+2` | Chrome `ERP-OWNER` | `owner / 123` | NextERP Desktop |
-| `Win+3` | Edge `CASHIER-01` | `cashier02 / 123` | Màn hình Vào ca |
-| `Win+4` | Firefox `ORDER-01` | `order01 / 123` | Sơ đồ bàn |
-| `Win+5` | Brave `KITCHEN-OPS` | `kitchen02 / 123` | Bếp Nóng 2, tab Chưa làm |
-| `Win+6` | Chrome/Edge profile `KITCHEN-ATC` | `kitchen01 / 123` | Bếp Nóng, tab Chưa làm |
-| `Win+7` | Opera `CASHIER-OPS` | `cashier01 / 123` | Sơ đồ bàn, drawer đã mở |
+- Hai quầy: `Quầy Trung Tâm`, `Quầy Sân Vườn`.
+- Bốn khu: `Sảnh chính`, `Khu VIP`, `Khu Sân Vườn`, `Phòng Riêng`.
+- Ba trạm: `BN — Bếp Nóng`, `BN2 — Bếp Nóng 2`, `BL — Bếp Lạnh`.
+- 57 món bán, nguyên liệu, BOM, tồn đầu, bảng giá `PT-NIEM-YET`, variant nền `PV-NIEM-YET`.
+- Hai chính sách tự động `GIAM10`, `GIAM100`.
+- Item `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng` giữ nguyên là món thường trước buổi demo để chuyển thành Set Menu trực tiếp trên sân khấu.
+- Choice Category, variant VIP và chính sách manual không seed trước; đây là dữ liệu phải được tạo trực tiếp trong Luồng 2.
 
-- Khi rời một bàn OMS, bấm dấu `X` đóng panel trước khi đổi vai trò để giải phóng khóa bàn.
-- Không dùng chung browser profile cho KDS: localStorage và JWT phải tách riêng giữa `KITCHEN-OPS`/`kitchen02`/`BN2` và `KITCHEN-ATC`/`kitchen01`/`BN`.
-- Không đăng xuất trong lúc trình bày, trừ `cashier02` sau khi đã ra ca.
+### Bổ sung mới duy nhất
 
-## 3. Ranh giới trạm bếp, món và bàn
+- Bật một lần `Seed__PresentationReportHistory=true` để tạo lịch sử báo cáo cố định tháng 7/2026.
+- Bộ lịch sử gồm `31 ngày`, `62 phiếu CLOSED`, thanh toán `CASH/QR`, chỉ dùng 5 món vận hành:
+  - `Chả giò rế`;
+  - `Mực chiên giòn`;
+  - `Cơm gà xối mỡ`;
+  - `Phở bò tái`;
+  - `Bún chả Hà Nội`.
+- Bộ lịch sử không tạo `Order` hoặc `OrderItem`, nên không xuất hiện trên KDS, không tham gia lịch sử chế biến ATC và không chiếm bàn đang hoạt động.
+- Có movement tiêu hao tháng 7 để tab `Nguyên liệu` có số liệu; movement được cân bằng nên không thay đổi tồn kho hiện tại.
 
-| Phạm vi độc quyền | ID/món hoặc bàn | Ràng buộc |
+## 3. Hợp đồng cô lập dữ liệu
+
+| Phạm vi | Tài nguyên độc quyền | Không được dùng ở nơi khác |
 |---|---|---|
-| ATC / `BN — Bếp Nóng` | 5 Nộm sứa hoa chuối; 10 Gỏi tôm càng; 12 Gỏi gà xé phay; 42 Cơm gà Hải Nam; 60 Phở gà; 62 Bún bò Huế; 76 Mì xào hải sản; 89 Lẩu hải sản; 91 Lẩu riêu cua bắp bò | Chỉ ATC; giữ tại `BN`, không order, component, modifier, báo cáo hoặc thao tác KDS ở các luồng khác. |
-| Operations / `BN2 — Bếp Nóng 2` | 13 Chả giò rế; 17 Mực chiên giòn; 37 Cơm gà xối mỡ; 57 Phở bò tái; 63 Bún chả Hà Nội | Chỉ dùng cho Sale, Set Menu, ghép/trả và báo cáo; `kitchen02` xử lý tại `BN2`. |
-| ATC / bàn | `T08`, `T09`, `T10`, `VIP3`, `VIP4` | Active, không có operational ticket; không mở qua OMS; chỉ `atc_demo_scenario.sql` tạo presentation ticket có marker `__ATC_KDS__`. |
-| Sale | `T01` | Chỉ dùng T01; nếu state sai, phục hồi T01 qua OMS hoặc snapshot đã chuẩn bị trước luồng. |
-| Cấu hình | `VIP1` | Chỉ dùng VIP1. |
-| Ghép-trả | `T04`, `T05`; dự phòng `T06`, `T07` | `T04`/`T05` là cặp chính; `T06`/`T07` chỉ là backup ghép-trả. |
+| ATC | `BN — Bếp Nóng`; món ID `5, 10, 12, 42, 60, 62, 76, 89, 91`; bàn `T08, T09, T10, VIP3, VIP4` | Không order các món này trong 5 luồng; không xử lý ATC bằng `kitchen02` |
+| Sale | `T01`; `Phở bò tái`, `Chả giò rế`; `BN2` | Không dùng T01 cho luồng khác |
+| Cấu hình | `VIP1`; `Set cơm trưa văn phòng`; `Cơm gà xối mỡ`; Coca-Cola/Pepsi | Không dùng VIP1 cho Sale, trả món hoặc Reservation |
+| Trả món | `T04`; `Mực chiên giòn`; kiểm tra `NVL_MUC_ONG — Mực ống` | Không dùng T04 cho luồng khác |
+| Reservation | `T02` | Không dùng T02 cho luồng khác |
+| Báo cáo | Snapshot `RPT-202607-*`; 5 món vận hành | Không có món ATC và không tạo hàng đợi KDS |
 
-Sau Luồng 3, `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng` là Set Menu container, nên `Trạm bếp = (Không)`; component `Cơm gà xối mỡ` mới route về `BN2`. Trước Luồng 3, nó là ordinary item với cùng `Trạm bếp = (Không)`. `Coca-Cola lon` và `Pepsi lon` vẫn ở `BL — Bếp Lạnh`.
+`Bếp Nóng` chỉ hiển thị ATC. Tất cả món nóng phát sinh trực tiếp từ OMS trong 5 luồng phải route về `Bếp Nóng 2`.
 
-### 3.1. Khóa `PrepMinutes` của ATC
+## 4. Bố trí cửa sổ Windows
 
-| ID | Món | `PrepMinutes` phải giữ | Trạm |
-|---:|---|---:|---|
-| 5 | Nộm sứa hoa chuối | 5 | `BN` |
-| 10 | Gỏi tôm càng | 5 | `BN` |
-| 12 | Gỏi gà xé phay | 5 | `BN` |
-| 42 | Cơm gà Hải Nam | 15 | `BN` |
-| 60 | Phở gà | 12 | `BN` |
-| 62 | Bún bò Huế | 12 | `BN` |
-| 76 | Mì xào hải sản | 10 | `BN` |
-| 89 | Lẩu hải sản | 25 | `BN` |
-| 91 | Lẩu riêu cua bắp bò | 25 | `BN` |
+| Phím | Cửa sổ/profile | Tài khoản | Màn hình chờ trước demo |
+|---|---|---|---|
+| `Win+1` | PowerPoint | — | Slide 5 luồng |
+| `Win+2` | Chrome `ERP-OWNER` | `owner / 123` | NextERP Desktop |
+| `Win+3` | Edge `CASHIER-SALE` | `cashier02 / 123` | Màn hình `Vào ca` |
+| `Win+4` | Firefox `ORDER-STAFF` | `order01 / 123` | `Sơ đồ bàn` |
+| `Win+5` | Brave `KITCHEN-OPS` | `kitchen02 / 123` | `BN2 — Bếp Nóng 2`, tab `Chưa làm` |
+| `Win+6` | Edge profile `KITCHEN-ATC` | `kitchen01 / 123` | `BN — Bếp Nóng`, tab `Chưa làm` |
+| `Win+7` | Opera `CASHIER-OPS` | `cashier01 / 123` | Màn hình `Vào ca` |
 
-### 3.2. Cổng cấu hình runtime và production bắt buộc
+Quy tắc chuyển màn hình:
 
-Bộ cấu hình thật nằm tại `CapstoneProject\deploy-config` trên máy Windows dùng để chuẩn bị demo:
+- Chỉ dùng `Win+1…Win+7`; không dùng `Alt+Tab`.
+- Trước khi rời một bàn, bấm `X` đóng panel để giải phóng khóa.
+- `Win+5` mặc định luôn ở `BN2`; trong Luồng 2 được chuyển tạm sang `BL`, xử lý xong phải chuyển lại `BN2`.
+- Không đổi station trên `Win+6` và không bấm xử lý/xong món ATC.
 
-- `deploy-config\production\prod.env`: biến môi trường backend production; đối chiếu và đặt tại `/etc/rpom/prod.env` **trước khi** chạy `compose.prod.yaml`.
-- `deploy-config\production\nexterp.env.production`: copy thành `NextERP\.env.production` **trước khi** build NextERP.
-- `deploy-config\local\db-config.sql`: nạp credential Azure OpenAI và MInvoice vào `config_values` **sau khi** toàn bộ essential seed hoàn tất.
-- `deploy-config\local\apply-local.sh`: chỉ dùng cho Docker local qua Git Bash/WSL; script copy env frontend và nạp `db-config.sql`.
+## 5. Chuẩn bị một lần sau khi tạo database
 
-Không chạy `db-config.sql` ngay sau riêng `AccessSeeder`: file chỉ có lệnh `UPDATE`, trong khi các row `config_values` được tạo sau đó bởi `ConfigValueSeeder`. Thứ tự bắt buộc trên database production mới là:
+### 5.1. Runtime và seed
 
-1. Đặt backend/frontend env đúng môi trường; giữ `Seed__Demo=false`, tạm đặt `Seed__PresentationBaseline=true` trong `/etc/rpom/prod.env`.
-2. Chạy `docker compose --env-file /etc/rpom/prod.env -f compose.prod.yaml up -d --build api`; backend tự chạy migration, essential seed rồi presentation baseline seed.
-3. Kiểm tra log có `Presentation baseline seed completed.` và health trả `200`.
-4. Đổi ngay `Seed__PresentationBaseline=false`, chạy lại `docker compose --env-file /etc/rpom/prod.env -f compose.prod.yaml up -d --force-recreate api`; từ đây không bật lại cờ sau khi đã tạo cấu hình live.
-5. Chạy `docker exec -i rpom-postgres psql -U postgres -d rpom -v ON_ERROR_STOP=1 < ../deploy-config/local/db-config.sql` trên server triển khai; restart API để xóa cache cấu hình.
-6. Trên Windows, đăng nhập `owner / 123`, mở `Cấu hình nhà hàng`, xác nhận Azure OpenAI và MInvoice đã có giá trị nhưng không hiển thị/đọc secret trên màn chiếu.
-7. Test nhanh: AI trả lời được một câu; MInvoice mở được thao tác phát hành; `print-service` đăng nhập được bằng secret trong `Bootstrap__PrintServicePassword`.
+Trong `prod.env`, lần khởi động tạo dữ liệu đầu tiên đặt:
 
-`einvoice.taxlookup_api_key` chưa có trong bộ cấu hình này, nên không dùng nút tra cứu mã số thuế trong demo. File tham chiếu production cũ có thể còn `Bootstrap__OwnerPassword`; biến này đã lỗi thời và không còn được backend đọc. Tài khoản người dùng lấy từ bootstrap roster cố định, còn production chỉ cần giữ `Bootstrap__PrintServicePassword` cho Print Service.
+```env
+Seed__Demo=false
+Seed__PresentationBaseline=true
+Seed__PresentationReportHistory=true
+```
 
-Không bắt đầu mục 4 nếu cổng trên chưa đạt; đặc biệt không dùng việc đăng nhập được bằng tài khoản bootstrap để kết luận AI, hóa đơn điện tử và Print Service đã được cấu hình đầy đủ.
+Khởi động API, chờ log có cả hai dòng:
 
-## 4. Xác nhận master data đã được presentation baseline seed
+```text
+Presentation baseline seed completed.
+Presentation July 2026 report history seeded: 31 days, 62 tickets.
+```
 
-Không tạo lại các resource ở mục này. Dùng `owner / 123` để kiểm tra read-only trên NextERP sau khi cờ seed đã được trả về `false`.
+Sau đó đổi ngay và giữ nguyên:
 
-### 4.1. Ba trạm bếp
+```env
+Seed__Demo=false
+Seed__PresentationBaseline=false
+Seed__PresentationReportHistory=false
+```
 
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Bếp con` | Tìm lần lượt `BN`, `BN2`, `BL`; chỉ mở xem, không bấm sửa | Có đúng `BN — Bếp Nóng`, `BN2 — Bếp Nóng 2`, `BL — Bếp Lạnh`, đều active. |
+Recreate API. Không bật lại hai flag presentation sau khi đã bắt đầu tạo dữ liệu live.
 
-### 4.2. Route năm món vận hành
+Sau essential/presentation seed, chạy `deploy-config\local\db-config.sql`, restart API, rồi kiểm tra Azure OpenAI, MInvoice và Print Service.
 
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng ID `13`, `17`, `37`, `57`, `63` → `Sửa Item` > `Thông tin`; chỉ kiểm tra, không bấm `Lưu` | Chả giò rế, Mực chiên giòn, Cơm gà xối mỡ, Phở bò tái, Bún chả Hà Nội đều route `BN2`. |
+### 5.2. Chuẩn bị ATC bằng script
 
-### 4.3. Khóa chín món ATC
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở từng item trong bảng 3.1 → `Sửa Item` > `Thông tin`; chỉ kiểm tra, không bấm `Lưu` | Đủ chín món ở `BN`, `PrepMinutes` đúng bảng 3.1, không món ATC nào ở `BN2`. Nếu sai, xóa volume DB và dựng baseline lại; không chữa tay. |
-
-### 4.4. Bàn vận hành và bàn ATC
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Bàn / Phòng / Máy` > `Quầy`, `Khu vực`, `Bàn` | Kiểm tra `Quầy Trung Tâm` quản lý `Sảnh chính`, `Khu VIP`; `Quầy Sân Vườn` quản lý `Khu Sân Vườn`, `Phòng Riêng`; đối chiếu mã bàn, không tạo/sửa | Có 2 quầy, 4 khu, 23 bàn: `T01–T10`, `VIP1–VIP4`, `SV01–SV05`, `PR01–PR04`; `T04/T05` dùng ghép-trả, `T06/T07` backup, `T08–T10/VIP3/VIP4` chỉ dành ATC. |
-
-### 4.5. Thiết bị POS
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP; OMS | `owner / 123`; `cashier02 / 123`; `cashier01 / 123` | NextERP `Bàn / Phòng / Máy` > `Máy POS bán hàng`; OMS `/cau-hinh-may-pos` | Mở hai máy đã seed `POS-THU-NGAN-01` và `POS-THU-NGAN-02`; lấy token tương ứng và nhập vào hai browser profile `CASHIER-01`, `CASHIER-OPS` | Hai máy active; mỗi cashier profile có token riêng, không tạo POS mới và không dùng chung token. |
-| OMS Thu ngân | `cashier01 / 123` | Chọn `Thu ngân` → `Quầy Trung Tâm` → `Vào ca` | Chọn ca khớp giờ bảo vệ; tại mệnh giá `500.000` nhập số lượng `2` (tiền đầu ca `1.000.000đ`) → `Vào ca` | Drawer `cashier01` OPEN; `CASHIER-OPS` đang ở `Sơ đồ bàn`, không có panel mở hoặc khóa bàn. |
-
-### 4.6. Cấu hình ATC
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Cấu hình nhà hàng` > `Bếp (KDS & ATC)` | Kiểm tra `kitchen.atc.enabled=true`, `kitchen.atc.k=2.0`, `kitchen.atc.top_n=8`, `kitchen.atc.estimator.window_days=30`, `kitchen.atc.estimator.min_samples=5`, `kitchen.atc.estimator.outlier_cap_minutes=240`, `kitchen.atc.estimator.refresh_minutes=10`, `kitchen.atc.near_due_minutes=5`, `kitchen.atc.quick_minutes=4`; chỉ bấm `Lưu thay đổi` khi có giá trị khác | Các khóa ATC có đúng giá trị; không ghi đè cấu hình khi không có thay đổi. |
-
-### 4.7. Catalog, giá, giảm giá và BOM nền
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Lọc nhóm hàng bán; đối chiếu mã/tên và station, không sửa | Có 57 item bán: 9 item ATC chỉ ở `BN`, 5 item vận hành cố định ở `BN2`, danh mục mở rộng hợp ngữ nghĩa, đồ uống/tráng miệng phù hợp ở `BL`; `CB_TRUA_VAN_PHONG` chưa là Set Menu. |
-| NextERP | `owner / 123` | `Bảng giá bán` | Mở `PT-NIEM-YET` → `PV-NIEM-YET`; xem grid giá, không sửa | Chỉ có một variant nền không giới hạn giờ/ngày/khu và đủ 57 ô giá; chưa có `PV-VIP-UUDAI`. |
-| NextERP | `owner / 123` | `Chính sách giảm giá` | Tìm `GIAM10`, `GIAM100`, sau đó tìm `UUDAI_VIP5`; không sửa | Có đúng hai chính sách nền tự động: `GIAM10` có tầng 200.000đ/10% và 500.000đ/15%; `GIAM100` có tầng 1.000.000đ/100.000đ; `UUDAI_VIP5` chưa tồn tại. |
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` > `Công thức`; `Tồn kho` | Mở mẫu `Phở bò tái`, `Chả giò rế`, nguyên liệu liên quan; chỉ kiểm tra | Mỗi món `Có recipe` có BOM active, nguyên liệu stockable không route bếp; tồn đầu có ledger, không có ticket/order/hóa đơn dựng sẵn. |
-
-## 5. Chuẩn bị dữ liệu UI cho từng luồng không-ATC
-
-Không tạo Sale, cấu hình, kho, ghép/trả hoặc báo cáo bằng SQL. Đóng mọi panel OMS bằng `X` sau từng thao tác bàn.
-
-### 5.1. Sale
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở `Phở bò tái` và `Chả giò rế` → `Sửa Item` > `Thông tin` → kiểm tra `Trạm bếp = BN2 — Bếp Nóng 2` | Hai món Sale route `BN2`. |
-| NextERP | `owner / 123` | `Chính sách giảm giá` | Tìm `GIAM10` → kiểm tra `Đang dùng`, `Tự động`, ngưỡng bill `200000` | `GIAM10` active/auto. |
-| OMS Phục vụ bàn | `order01 / 123` | `Sơ đồ bàn` | Mở kiểm tra `T01`, không tạo phiếu; bấm `X` nếu panel mở. Nếu T01 còn phiếu, đóng/hủy qua OMS hoặc phục hồi snapshot ứng dụng/cơ sở dữ liệu đã chuẩn bị trước luồng, rồi kiểm tra lại chính T01; không đổi bàn | `T01` empty, không khóa, không phiếu mở; Sale chỉ bắt đầu sau khi cổng này đạt. |
-| OMS Thu ngân | `cashier02 / 123` | `Vào ca` | Kiểm tra không có drawer mở, giữ ở màn hình `Vào ca` | Drawer `cashier02` closed. |
-| OMS KDS | `kitchen02 / 123` | `Bếp Nóng 2` > `Chưa làm` | Chọn đúng `Bếp Nóng 2`, tab `Chưa làm` | `KITCHEN-OPS` sẵn sàng nhận chỉ món BN2. |
-
-### 5.2. Cấu hình bán hàng
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Tìm `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng`; kiểm tra ordinary item, active, `Trạm bếp = (Không)`, chưa có Set Menu; không sửa | State đầu của Luồng 3 sẵn sàng để chuyển thành Set Menu trên sân khấu. |
-| NextERP | `owner / 123` | `Bảng giá bán` | Chọn `PT-NIEM-YET — Bảng giá niêm yết nhà hàng` → `PV-NIEM-YET — Giá niêm yết` → tìm `CB_TRUA_VAN_PHONG`; chỉ kiểm tra | Giá nền `149.000đ`; chưa có variant `PV-VIP-UUDAI`. |
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` | Mở `Cơm gà xối mỡ`, `Coca-Cola lon`, `Pepsi lon`; chỉ kiểm tra station | Cơm gà xối mỡ route BN2; Coca-Cola và Pepsi route BL. |
-| OMS Phục vụ bàn | `order01 / 123` | `Sơ đồ bàn` | Chọn `VIP1` → `Mở phiếu`; nhập `1` khách, ghi chú `Khách lẻ khu VIP`; không thêm món, không payment → bấm `X` | `VIP1` OPEN, unpaid, không khóa. |
-| NextERP | `owner / 123` | `Bảng giá bán`; `Loại lựa chọn`; `Chính sách giảm giá` | Tìm `PV-VIP-UUDAI`, `Chọn nước dùng kèm`, `UUDAI_VIP5`; không tạo các đối tượng này trong preparation | Cả ba absent trước phần trình bày. |
-
-`VIP1` có thể có dòng BN2 chờ sau khi Set Menu được gửi trong luồng cấu hình. Khi xử lý trả món, luôn tìm ticket theo đúng bàn `T05`, không giả định KDS `BN2` trống.
-
-### 5.3. Kho và quy đổi đơn vị
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| NextERP | `owner / 123` | `Hàng hóa / Dịch vụ` > `Sửa Item` > `Thông tin`, `Quy đổi đơn vị`; sau đó `Tồn kho` | Tìm `NVL_GAO_ST25 — Gạo ST25`; kiểm tra base `kg`, quản kho bật, không station/BOM; conversion `1 g = 0.001 kg`; chuyển `Tồn kho` kiểm tra số lượng; không ghi movement | Master data đã seed đúng và tồn đầu chính xác `10 kg`, sẵn sàng cho ba thao tác live `+2 kg`, `+500 g`, `-250 g`. |
-
-### 5.4. Ghép phiếu và trả món
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| OMS Phục vụ bàn | `order02 / 123` | `Sơ đồ bàn` | Mở `T04`; thêm `Chả giò rế ×1` → `Xem đơn hàng` > `Đang order` > `Gửi đi` → `X`; mở `T05`; thêm `Phở bò tái ×2` → `Gửi đi` → `X` | Hai ticket OPEN/unpaid, sent về BN2. |
-| OMS KDS | `kitchen02 / 123` | `Bếp Nóng 2` | Lọc/nhận diện đúng `T04` và `T05` → chọn ticket → `Bắt đầu`, sau đó `Sẵn sàng` cho mỗi ticket | Món tại BN2 đạt Ready. |
-| OMS Phục vụ bàn | `order02 / 123` | `Sơ đồ bàn` > `Chờ lên món` | Mở đúng `T04`, chọn món → `Đã lên món` → `X`; lặp lại đúng `T05` → `Đã lên món` → `X`; đăng xuất `order02` | Chả giò rế ×1 và Phở bò tái ×2 DONE; cả hai ticket vẫn OPEN/unpaid, không khóa bàn. |
-
-### 5.5. Báo cáo và AI
-
-| Ứng dụng | Tài khoản | Trang | Nút/thao tác | State cần đạt |
-|---|---|---|---|---|
-| OMS Phục vụ bàn, Thu ngân và KDS | `order01 / 123`; `cashier01 / 123`; `kitchen02 / 123` | OMS `Sơ đồ bàn`/`Thanh toán`; KDS `Bếp Nóng 2` | Vào đúng ngày lịch thực tương ứng `D-7`, `D-6`, `D-5`, `D-4`, `D-3`, `D-2`, `D-1` (không backdate): `order01` tạo tối thiểu hai ticket OMS thật chỉ với ID `13`, `17`, `37`, `57`, `63` rồi `Gửi đi` → `kitchen02` bấm `Bắt đầu` rồi `Sẵn sàng` tại BN2 → `order01` bấm `Đã lên món` → `cashier01` chọn `Thanh toán`/`Kết thúc` để đóng ticket | Mỗi ngày có ít nhất hai ticket CLOSED mang ngày giao dịch OMS thực, doanh thu khác 0; không có món ATC. |
-| OMS Thu ngân | `cashier01 / 123` | `Thanh toán` | Trong các ticket `D-7`–`D-1`, dùng cả `Tiền mặt` và ít nhất một phương thức không tiền mặt đã cấu hình → `Chấp nhận` → `Kết thúc` | Dải dữ liệu có cash và non-cash. |
-| NextERP | `owner / 123` | `Báo cáo` | Lọc bảy ngày `D-7`–`D-1`; kiểm tra doanh thu và món | Đủ bảy điểm doanh thu khác 0 và xuất hiện cả năm món vận hành. |
-
-## 6. Reset ATC duy nhất bằng PowerShell
-
-Chỉ reset ATC bằng các lệnh PowerShell sau; thực hiện tại Windows trước khi trình bày, không dùng chúng để dựng data non-ATC.
+Chạy trước giờ bảo vệ; đây là phần duy nhất ngoài lịch sử báo cáo được dựng bằng SQL:
 
 ```powershell
 Set-Location .\Rpom-backend
@@ -198,168 +118,187 @@ docker compose restart api
 Get-Content .\scripts\atc_demo_scenario.sql -Raw | docker compose exec -T postgres psql -U postgres -d rpom
 ```
 
-- `atc_demo_seed.sql` phục hồi 63 lịch sử đánh dấu `__ATC_SEED__` (bảy mẫu cho mỗi chín món ATC); `docker compose restart api` xóa estimator cache.
-- `atc_demo_scenario.sql` tạo lại presentation tickets đánh dấu `__ATC_KDS__` tại `T08`, `T09`, `T10`, `VIP3`, `VIP4`; chạy nó ngay trước khi trình bày.
-- Không di chuyển món ATC sang `BN2` và không dùng món ATC ở bất kỳ luồng nào khác.
+Kiểm tra script trả đúng kết quả đã chốt, sau đó mở `Win+6`, chọn `BN — Bếp Nóng`, tab `Chưa làm`. Không thao tác tiếp trên các ticket ATC.
 
-## 7. Kịch bản sân khấu đúng 30 phút
+### 5.3. Kiểm tra read-only trên ERP
 
-### 7.1. Giới thiệu — `00:00–00:30`
+Đăng nhập `owner / 123`:
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `00:00–00:30` | `Win+1` / PowerPoint / không đăng nhập OMS | Bấm `Win+1`; để nguyên slide `Sáu luồng — hai trạm bếp`. | “Trong ba mươi phút, em trình bày sáu luồng độc lập: Sale, điều phối ATC, cấu hình bán hàng, kho, ghép phiếu và trả món, cuối cùng là báo cáo với AI. Món vận hành đi qua Bếp Nóng 2; Bếp Nóng được cô lập cho hàng đợi ATC.” | Slide hiện đủ sáu luồng, `BN2 — Bếp Nóng 2` cho vận hành và `BN — Bếp Nóng` cho ATC. | Nếu slide sai, dùng phím mũi tên về slide tổng quan; không kéo dài quá `00:30`. |
+1. `Bếp con`: xác nhận có `BN`, `BN2`, `BL` và đều active.
+2. `Hàng hóa / Dịch vụ`: xác nhận 9 món ATC route `BN`; `Chả giò rế`, `Mực chiên giòn`, `Cơm gà xối mỡ`, `Phở bò tái`, `Bún chả Hà Nội` route `BN2`.
+3. `Bảng giá bán`: `PT-NIEM-YET` chỉ có `PV-NIEM-YET`; chưa có `PV-KHU-VIP`.
+4. `Chính sách giảm giá`: chỉ có hai policy nền `GIAM10`, `GIAM100`; chưa có `GIAM_SET_2`.
+5. `Loại lựa chọn`: chưa có `Chọn nước uống kèm`.
+6. `Set Menu`: `Set cơm trưa văn phòng` đang hiển thị `Không phải Set Menu`.
+7. `Báo cáo`: lọc `01/07/2026–31/07/2026`, xác nhận có 31 ngày, 62 phiếu và không có món ATC.
 
-**Điểm dừng:** đúng `00:30`, chuyển sang `Win+3`; không giới thiệu thêm kiến trúc.
+## 6. Chuẩn bị state ngay trước khi trình bày
 
-### 7.2. Luồng 1 — Sale end-to-end tại Bếp Nóng 2 — `00:30–09:30`
+### 6.1. Ca và bàn
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `00:30–01:10` | `Win+3` / Edge `CASHIER-01` / `cashier02 / 123` | `Win+3` → tại `Vào ca` chọn ca đúng giờ → mệnh giá `500.000` nhập `2` → kiểm tra tổng `1.000.000đ` → bấm `Vào ca`. | “Thu ngân cashier02 vào đúng ca với một triệu đồng tiền đầu ca. Số này là cơ sở đối soát quỹ khi em ra ca ở cuối luồng.” | OMS mở `Sơ đồ bàn`; drawer của `cashier02` là `OPEN`, tiền đầu ca `1.000.000đ`. | Nếu báo đã có ca, dừng Sale và dùng drawer sạch đã chuẩn bị; không đóng ca cũ trên sân khấu. |
-| `01:10–02:35` | `Win+4` / Firefox `ORDER-01` / `order01 / 123` | `Win+4` → `Sảnh chính` → `T01` → nhập `Số khách = 4` → `Mở phiếu` → tìm `Phở bò tái`, đặt số lượng `3`, `Thêm món` → tìm `Chả giò rế`, đặt số lượng `1`, `Thêm món` → `Xem đơn hàng` → tab `Đang order` → `Gửi đi`. | “Phục vụ mở T01 cho bốn khách, gọi ba Phở bò tái và một Chả giò rế rồi bấm Gửi đi. Đây đều là món vận hành đã route sang Bếp Nóng 2, tách hoàn toàn khỏi hàng đợi ATC.” | Toast `Đã gửi bếp`; `T01` có bốn món sent, tab `Đang order` không còn dòng chưa gửi. | Nếu một món không tìm thấy, dùng tìm kiếm đúng nguyên văn. Nếu gửi lỗi, giữ panel để đọc lỗi và chỉ tiếp tục trên T01; nếu T01 không thể phục hồi ngay, dừng Sale và phục hồi T01 qua OMS hoặc snapshot đã chuẩn bị trước khi chạy lại luồng. |
-| `02:35–03:20` | `Win+5` / Brave `KITCHEN-OPS` / `kitchen02 / 123` | `Win+5` → xác nhận `Bếp Nóng 2` → tab `Chưa làm` → tìm đúng `T01` → chọn các dòng `Phở bò tái` và `Chả giò rế` → bấm `Bắt đầu`. | “Trên Win cộng năm, kitchen02 nhận đúng phiếu T01 tại Bếp Nóng 2. Khi em bấm Bắt đầu, trạng thái chế biến đổi theo thời gian thực và hệ thống phát sinh trừ kho theo định mức.” | Dòng `T01` rời `Chưa làm` và xuất hiện tại `Đang làm`; không có thẻ ATC. | Nếu chưa thấy, bấm `Làm mới`, kiểm tra vẫn là `Bếp Nóng 2` và tìm theo bàn `T01`; không đổi trạm. |
-| `03:20–03:55` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | `Win+2` → mở `Nhập/Xuất kho` → bấm `Làm mới` → xem dòng mới nhất của `T01`, loại `Trừ kho`, nguồn `StartCook`. | “Ngay lúc bếp bắt đầu, NextERP ghi giao dịch Trừ kho có nguồn StartCook. Bán hàng, bếp và tồn kho vì vậy nối với nhau bằng cùng một sự kiện nghiệp vụ.” | Ledger có movement `Trừ kho` mới cho `T01`, thời gian khớp thao tác `Bắt đầu`. | Nếu danh sách chậm, bấm `Làm mới` một lần; sau đó chỉ vào thời điểm StartCook gần nhất và tiếp tục. |
-| `03:55–04:25` | `Win+5` / Brave `KITCHEN-OPS` / `kitchen02 / 123` | `Win+5` → `Bếp Nóng 2` → tab `Đang làm` → mở `T01` → chọn các dòng → bấm `Sẵn sàng`. | “kitchen02 hoàn tất trách nhiệm bếp bằng nút Sẵn sàng; từ đây phục vụ nhận tín hiệu để giao món.” | Các dòng `T01` chuyển sang `Sẵn sàng` tại `Bếp Nóng 2`. | Nếu thẻ đã tự mở đúng bàn, chỉ chọn dòng và bấm `Sẵn sàng`; không thao tác thẻ bàn khác. |
-| `04:25–04:55` | `Win+4` / Firefox `ORDER-01` / `order01 / 123` | `Win+4` → mở `T01` → tab `Chờ lên món` → chọn tất cả dòng sẵn sàng → bấm `Đã lên món` → bấm `X` đóng panel. | “Phục vụ xác nhận Đã lên món, tách mốc bếp hoàn thành khỏi mốc khách thực sự nhận món. Em đóng panel để bàn giao khóa T01 cho thu ngân.” | `Chờ lên món` trống; các dòng là `DONE`; panel `T01` đóng và khóa bàn được giải phóng. | Nếu thu ngân còn báo khóa, quay lại màn hình này và bấm `X` một lần nữa. |
-| `04:55–06:15` | `Win+3` / Edge `CASHIER-01` / `cashier02 / 123` | `Win+3` → `Sơ đồ bàn` → `T01` → `Thanh toán` → chỉ vào `GIAM10` tự xuất hiện → `Thông tin HĐ` → chọn khách cá nhân → nhập `Nguyễn Minh Anh`, `0901234567`, `minhanh@gmail.com` → `Lưu` → `In tạm tính`. | “Thu ngân mở Thanh toán và GIAM10 tự xuất hiện vì hóa đơn đạt ngưỡng; không ai tính giảm giá bằng tay. Em lưu thông tin hóa đơn của Nguyễn Minh Anh, số 0901234567, email minhanh@gmail.com, rồi bấm In tạm tính để khách kiểm tra trước khi trả tiền.” | Có dòng `GIAM10`; thông tin người mua đã lưu; toast xác nhận tác vụ in tạm tính vào hàng đợi. | Nếu GIAM10 chưa hiện, bấm tính lại/làm mới phiếu một lần; không chọn chính sách thủ công thay cho bước tự động. |
-| `06:15–07:15` | `Win+3` / Edge `CASHIER-01` / `cashier02 / 123` | Chọn `Tiền mặt` → nhập toàn bộ số `Còn phải thu` vào `Thanh toán` → nhập `Khách đưa = 500000` → chỉ số `Cần hoàn khách` → `Chấp nhận` → kiểm tra `Còn phải thu = 0` → bấm `Kết thúc` → xác nhận. | “Em ghi nhận toàn bộ số còn phải thu bằng Tiền mặt; khách đưa năm trăm nghìn đồng và hệ thống tự tính tiền cần hoàn. Khi thu đủ, thu ngân vẫn chủ động bấm Kết thúc; hệ thống đóng phiếu và tự tạo receipt job theo cấu hình in.” | `Còn phải thu = 0`; tiền hoàn khách đúng; `T01` là `CLOSED`; toast thanh toán thành công và toast/tác vụ in receipt tự động xuất hiện. | Nếu máy in vật lý chậm, chỉ vào toast hàng đợi in và tiếp tục; không bấm `Kết thúc` lần hai. |
-| `07:15–08:20` | `Win+3` / Edge `CASHIER-01` / `cashier02 / 123` | `Danh sách phiếu` → chọn phiếu vừa đóng của `T01` → `Xuất hóa đơn tài chính` → tại modal kiểm tra `Thông tin hóa đơn VAT` và `Chi tiết hàng hóa đơn` → bấm `Xuất hóa đơn`. | “Từ phiếu đã đóng, thu ngân tái sử dụng đúng thông tin người mua, đối chiếu chi tiết hàng hóa và bấm Xuất hóa đơn. Hóa đơn điện tử được phát hành ngay trong luồng thu ngân, không nhập lại chứng từ.” | Modal báo phát hành thành công; phiếu `T01` có trạng thái hóa đơn điện tử thành công. | Nếu MInvoice chậm, dừng tại modal với dữ liệu đã chuẩn hóa; không bấm phát hành nhiều lần. |
-| `08:20–09:20` | `Win+3` / Edge `CASHIER-01` / `cashier02 / 123` | Bấm `Ra ca` → nhập số đếm theo từng mệnh giá để `Tổng cộng` bằng `Kỳ vọng cuối ca` → bấm `Xem tổng kết` → tại `Đối chiếu két` kiểm tra `Thực tế đếm = Kỳ vọng cuối ca` và `Chênh lệch = 0đ` → bấm `Xác nhận ra ca →`. | “Cuối luồng, em đếm tiền theo mệnh giá để thực tế đúng bằng kỳ vọng cuối ca. Chênh lệch bằng không xác nhận tiền đầu ca, tiền bán và quỹ cuối ca đã được đối soát.” | Toast `Ra ca thành công`; session đóng, `Chênh lệch = 0đ`; `T01` trở lại bàn trống. | Nếu chênh lệch khác 0, bấm `← Quay lại sửa`, nhập lại số đếm theo mệnh giá; không xác nhận khi còn lệch. |
-| `09:20–09:30` | `Win+1` / PowerPoint / không đăng nhập OMS | `Win+1` → chuyển slide `Hai hàng đợi bếp độc lập`. | “Sale vừa chạy tại Bếp Nóng 2. Bây giờ em chuyển sang hàng đợi ATC riêng tại Bếp Nóng.” | Slide đối chiếu `Win+5 / kitchen02 / Bếp Nóng 2` với `Win+6 / kitchen01 / Bếp Nóng`. | Nếu trễ, chỉ nói đúng hai câu này và chuyển `Win+6` ở `09:30`. |
+| State | Cách chuẩn bị |
+|---|---|
+| `cashier02` | Chưa có drawer OPEN; đứng ở màn `Vào ca` để Luồng 1 mở/đóng ca trực tiếp |
+| `cashier01` | Không có drawer OPEN; đứng ở màn `Vào ca`. Sau Sale mới mở drawer tại Luồng 2 và giữ OPEN đến hết Luồng 4 |
+| `T01` | Trống, không khóa, không reservation |
+| `VIP1` | Trống, không khóa |
+| `T02` | Trống, không khóa, không reservation trong ngày demo |
+| `T04` | Có đúng một ticket OPEN/unpaid, `Mực chiên giòn ×1` đã ở trạng thái `DONE` |
 
-**Điểm dừng:** `T01` đã đóng và trống, drawer `cashier02` đã đóng với chênh lệch 0; không giữ panel OMS nào mở.
+### 6.2. Tạo trước ticket trả món bằng UI
 
-### 7.3. Luồng 2 — ATC cô lập tại Bếp Nóng — `09:30–13:30`
+1. `cashier01 / 123` mở tạm drawer tại `Quầy Trung Tâm`, tiền đầu ca `1.000.000đ`.
+2. `order02 / 123` → `Sơ đồ bàn` → `T04` → `Mở phiếu` → `2` khách.
+3. Thêm `Mực chiên giòn ×1` → `Xem đơn hàng` → tab `Đang order` → `Gửi đi` → đóng panel.
+4. `kitchen02 / 123` → `BN2 — Bếp Nóng 2` → đúng ticket `T04` → `Bắt đầu` → `Sẵn sàng`.
+5. `order02 / 123` → `Chờ lên món` → đúng `T04` → chọn món → `Đã lên món` → đóng panel.
+6. NextERP `Tồn kho` → tìm `NVL_MUC_ONG — Mực ống` → ghi lại số tồn sau khi món đã DONE. Gọi giá trị này là `X kg`.
+7. `cashier01 / 123` đóng drawer chuẩn bị. Backend cho phép ticket T04 tiếp tục OPEN qua ca và tự chuyển nó sang drawer kế tiếp của cùng quầy khi ca mới mở.
 
-Trong toàn bộ luồng này giữ `Win+6`, profile `KITCHEN-ATC`, tài khoản `kitchen01`, trạm `Bếp Nóng`, tab `Chưa làm`; chỉ các bàn `T08`, `T09`, `T10`, `VIP3`, `VIP4` được xuất hiện.
+State bắt buộc: T04 vẫn OPEN, chưa thanh toán, món gốc DONE; tồn `Mực ống = X kg`.
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `09:30–10:15` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | `Win+6` → xác nhận `Bếp Nóng`, tab `Chưa làm` → không bấm trạng thái; trỏ `Lẩu hải sản`, món gửi sớm nhất, rồi trỏ dải `Top 8`. | “Lẩu hải sản là món được gửi sớm nhất, nhưng cần khoảng ba mươi phút để nấu. Nếu chỉ theo FIFO thì bếp sẽ chọn món này trước. ATC cân bằng thời gian xử lý với hạn phục vụ, nên món này không nằm trong tám đề xuất đầu; các món ngắn và đang sát hạn được đưa lên trước. Trong ví dụ một bếp xử lý tuần tự, mười phút đầu có thể hoàn tất Nộm sứa hoa chuối và Gỏi tôm càng, mỗi món khoảng năm phút. Nếu bắt đầu bằng Lẩu hải sản thì sau mười phút vẫn chưa có món nào hoàn tất.” | Có đúng chín món ATC của `T08/T09/T10/VIP3/VIP4`; `Lẩu hải sản` ngoài Top 8. | Nếu số món hoặc Top 8 sai, dừng thao tác ATC; không sửa hàng đợi trên sân khấu. |
-| `10:15–10:50` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | Trỏ lần lượt badge `Hối`, `Ghim`, rồi một chip xếp theo điểm ATC; không bấm. | “Hạng một là Mì xào hải sản vì thu ngân đã gửi yêu cầu Hối. Hai món tiếp theo thuộc phiếu VIP4 đã được bếp Ghim. Sau các ưu tiên thủ công này, thuật toán mới xếp các món còn lại theo chỉ số ATC. Thứ tự override là Hối, sau đó Ghim, rồi mới đến điểm ATC.” | Chip `#1 Mì xào hải sản` có `Hối`; các món `VIP4` có `Ghim`; các chip còn lại theo điểm ATC. | Nếu tooltip che badge, đưa chuột ra ngoài rồi trỏ lại; không đổi trạng thái. |
-| `10:50–11:35` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | Bấm chip `#1 Mì xào hải sản` → tại đúng dòng được focus bấm `Bắt đầu` → chờ dải gợi ý tính lại. | “Khi bếp chọn gợi ý, hệ thống đưa thẳng đến đúng phiếu và đúng món. Tôi bắt đầu món này. Vì ATC chỉ xét các món còn ở trạng thái Chưa làm, Mì xào hải sản lập tức rời khỏi danh sách và toàn bộ thứ hạng được tính lại theo trạng thái mới.” | `Mì xào hải sản` rời tab `Chưa làm` và biến mất khỏi dải; Top 8 được xếp lại. | Nếu chip chưa focus đúng dòng, không bấm; chọn lại chip `#1` rồi mới `Bắt đầu`. |
-| `11:35–12:15` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | Mở thẻ `VIP4` → bấm biểu tượng ghim có tooltip `Bỏ ghim order` → chờ dải cập nhật. | “Ghim là quyền ưu tiên thủ công của bếp. Khi tôi bỏ ghim phiếu VIP4, hai món này không còn được cưỡng bức lên đầu. Danh sách quay về thứ tự điểm ATC tự nhiên: các món khoảng năm đến sáu phút và đang sát hạn đứng trước các món lẩu dài.” | Badge `Ghim` của `VIP4` biến mất; hai món VIP4 không còn bị cưỡng bức lên đầu. | Nếu đang mở nhầm bàn, đóng thẻ và chọn đúng `VIP4`; tuyệt đối không bỏ ghim bàn khác. |
-| `12:15–12:45` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | Không bấm; trỏ `Nộm sứa hoa chuối`, rồi `Gỏi tôm càng`, rồi các món dài hơn. | “Nộm sứa hoa chuối và Gỏi tôm càng đã đi lên trước các món dài hơn. Đây là thứ tự điểm ATC tự nhiên sau khi ưu tiên thủ công được gỡ.” | `Nộm sứa hoa chuối` và `Gỏi tôm càng` đứng trước các món lẩu/dài hơn. | Nếu dải còn đang tải, chờ spinner kết thúc trong mốc này; không làm mới trang. |
-| `12:45–13:15` | `Win+6` / profile `KITCHEN-ATC` / `kitchen01 / 123` | Bấm chip ATC tự nhiên đang đứng `#1` → tại đúng dòng bấm `Bắt đầu`; giữ nguyên, không bấm `Xong`. | “Tôi tiếp tục nhận món đứng đầu theo điểm ATC. Hai món đã được bếp tiếp nhận, còn dải gợi ý tiếp tục đề xuất trên phần hàng đợi chưa làm. Như vậy ATC là một lớp xếp thứ tự động, phản ứng theo trạng thái thời gian thực nhưng không thay thế thao tác nghiệp vụ của nhân viên bếp. Tôi không bấm Xong trong kịch bản này.” | Món vừa chọn rời `Chưa làm`; hai món đã nhận nấu ở `Đang làm`; không món nào bị bấm `Xong`. | Nếu chọn nhầm chip, không bấm tiếp; dừng với trạng thái hiện tại để bảo toàn hàng đợi. |
-| `13:15–13:30` | `Win+1` / PowerPoint / không đăng nhập OMS | `Win+1` → slide `Luồng 3 — Cấu hình bán hàng`. | “ATC vừa được chứng minh độc lập tại Bếp Nóng. Tiếp theo em cấu hình một Set Menu và kiểm chứng trực tiếp trên POS.” | Slide Luồng 3 hiện Set Menu container không có trạm và component đi `Bếp Nóng 2`. | Nếu trễ, chuyển thẳng slide và bắt đầu cấu hình đúng `13:30`. |
+## 7. Kịch bản thao tác trực tiếp
 
-**Điểm dừng:** không bấm `Xong`; không mở các bàn ATC trong OMS; không chuyển `KITCHEN-ATC` khỏi `Bếp Nóng`.
+## Luồng 1 — Sale end-to-end + giới thiệu ATC (`00:30–09:30`)
 
-### 7.4. Luồng 3 — Cấu hình bán hàng và kiểm chứng POS — `13:30–19:30`
+| Thời gian | Màn hình | Bấm | Nói |
+|---|---|---|---|
+| `00:30–01:15` | `Win+3`, `cashier02` | `Thu ngân` → `Quầy Trung Tâm` → chọn ca đúng giờ → mệnh giá `500.000`, số lượng `2` → `Vào ca` | “Thu ngân bắt đầu ca tại Quầy Trung Tâm với một triệu đồng tiền đầu ca.” |
+| `01:15–02:30` | `Win+4`, `order01` | `Sơ đồ bàn` → `T01` → `Mở phiếu` → `4` khách → thêm `Phở bò tái ×3`, `Chả giò rế ×1` | “Khách vãng lai vào bàn T01. Phục vụ mở phiếu và ghi nhận ba Phở bò tái cùng một Chả giò rế.” |
+| `02:30–03:00` | `Win+4` | `Xem đơn hàng` → `Đang order` → chọn các dòng → `Gửi đi` → chờ toast → `X` | “Khi bấm Gửi đi, hệ thống chốt giá, route món và gửi thông báo đến đúng trạm bếp.” |
+| `03:00–04:00` | `Win+6`, `kitchen01` | Chỉ trỏ station `BN — Bếp Nóng`, hàng đợi và Top 8 ATC; không bấm món | “Đây là Bếp Nóng dành riêng cho ATC. Dữ liệu lịch sử đã được dựng trước; thuật toán xếp ưu tiên theo thời hạn chế biến và thời gian còn lại. Sale đang phát sinh ở Bếp Nóng 2 nên không làm thay đổi tập lịch sử hay thứ tự ATC này.” |
+| `04:00–05:20` | `Win+5`, `kitchen02` | Xác nhận station `BN2` → đúng ticket `T01` → `Bắt đầu` | “Ticket T01 tự động đến Bếp Nóng 2. Khi bếp bấm Bắt đầu, hệ thống trừ nguyên liệu theo BOM của đúng số lượng món.” |
+| `05:20–06:00` | `Win+5` | Đúng ticket `T01` → `Sẵn sàng` | “Sau chế biến, bếp đánh dấu Sẵn sàng để phục vụ nhận món.” |
+| `06:00–06:35` | `Win+4`, `order01` | `Chờ lên món` → `T01` → chọn tất cả → `Đã lên món` → `X` | “Phục vụ xác nhận món đã lên bàn; vòng đời món kết thúc ở trạng thái DONE.” |
+| `06:35–07:15` | `Win+3`, `cashier02` | Mở `T01` → `Thanh toán` → chỉ chính sách `GIAM10` tự xuất hiện | “Tổng tiền hàng là 306.000 đồng, đủ ngưỡng của GIAM10. Chính sách tự động được áp dụng mà thu ngân không chọn thủ công.” |
+| `07:15–07:45` | `Win+3` | `In tạm tính`; chờ toast tạo print job | “Thu ngân in tạm tính để khách kiểm tra trước khi trả tiền.” |
+| `07:45–08:25` | `Win+3` | `Thông tin HĐ` → nhập `Nguyễn Minh Anh`, email `minhanh@example.com`, điện thoại `0909123456` → `Lưu`; chọn `Tiền mặt`, nhập đúng số tiền → `Thanh toán` | “Thông tin người mua được lưu trước khi đóng phiếu. Em ghi nhận thanh toán tiền mặt đủ số tiền phải trả.” |
+| `08:25–08:55` | `Win+3` | Nếu cấu hình không auto-close: bấm `Kết thúc`; nếu không auto-print: bấm `In hóa đơn` đúng một lần | “Phiếu được đóng và hóa đơn bán hàng được đưa vào hàng đợi in. Em không bấm lặp để tránh in trùng.” |
+| `08:55–09:15` | `Win+3` | Mở hóa đơn điện tử của phiếu → `Xuất hóa đơn` → chờ trạng thái phát hành | “Từ snapshot hóa đơn đã đóng, hệ thống gửi dữ liệu chuẩn hóa sang MInvoice và theo dõi trạng thái phát hành.” |
+| `09:15–09:30` | `Win+3` | `Ra ca` → nhập tiền cuối ca theo số hệ thống → xác nhận | “Thu ngân kết thúc ca; doanh thu tiền mặt và chênh lệch được đối soát ở cấp drawer.” |
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `13:30–14:40` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | `Win+2` → `Bảng giá bán` → chọn `Bảng giá niêm yết nhà hàng` → tab `Điều kiện áp dụng` → toolbar grid bấm `Add` → tại `Tạo variant mới` nhập code `PV-VIP-UUDAI`, tên `Giá ưu đãi VIP`, giữ `Cả ngày`, `Mọi ngày`, bỏ `Mọi khu`, tick `Khu VIP`, bật `Đang dùng` → `Lưu` → tab `Chi tiết giá` → tìm `CB_TRUA_VAN_PHONG` → tại cột `PV-VIP-UUDAI` nhập `159000` → `Lưu giá (1)`. | “Em tạo variant giá PV-VIP-UUDAI cho Khu VIP và gán Set cơm trưa văn phòng giá một trăm năm mươi chín nghìn đồng. Variant cho phép cùng một món có giá theo bối cảnh mà không nhân bản master item.” | Variant `PV-VIP-UUDAI` active cho `Khu VIP`; `CB_TRUA_VAN_PHONG` có giá `159.000đ` trong variant. | Nếu mã đã tồn tại, dừng luồng cấu hình và mở snapshot dự phòng; không sửa đối tượng cũ không rõ nguồn. |
-| `14:40–15:50` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Bảng giá bán` → mở `Loại lựa chọn` → `Tạo mới` → nhập tên `Chọn nước dùng kèm`, `Min = 1`, `Max = 1`, bật `Kích hoạt` → bấm grid `Update` → chọn dòng vừa tạo → `Thêm dòng` → chọn `Coca-Cola lon`; lặp lại `Thêm dòng` → chọn `Pepsi lon` → `Lưu modifier`. | “Loại lựa chọn Chọn nước dùng kèm bắt buộc khách chọn đúng một phương án. Em thêm Coca-Cola lon và Pepsi lon để POS kiểm tra ràng buộc lựa chọn ngay khi gọi Set.” | Loại lựa chọn active, Min/Max `1/1`, có đúng hai modifier Coca-Cola lon và Pepsi lon. | Nếu grid chưa lưu header, bấm `Update` trước khi thêm modifier; không tạo dòng tên khác. |
-| `15:50–17:10` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Loại lựa chọn` → mở `Set Menu` → tab `Chưa cấu hình` → tìm `CB_TRUA_VAN_PHONG` → chọn dòng → tick `Là Set Menu` → `Thêm component` → chọn `Cơm gà xối mỡ` → đặt `SL = 1`, tick `Cố định` → `Đính kèm` → double-click `Chọn nước dùng kèm` → bấm `Lưu`. | “Em biến item hiện có thành Set Menu, thêm Cơm gà xối mỡ là component cố định và đính kèm lựa chọn nước dùng. Container Set cơm trưa văn phòng không có trạm bếp; chỉ component Cơm gà xối mỡ route tới Bếp Nóng 2 khi được gửi.” | Toast `Đã lưu Set Menu`; một component cố định và một loại lựa chọn đính kèm; container vẫn `Trạm bếp = (Không)`. | Nếu component tự trỏ sai station, không sửa tại đây; dừng trước bước POS và mở cấu hình item để chỉ ra lỗi. |
-| `17:10–18:15` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Đóng `Set Menu` → `Chính sách giảm giá` → `Tạo mới` → nhập mã `UUDAI_VIP5`, tên `Ưu đãi khách VIP 5%`, loại `Bill ≥ X → giảm`, cách áp dụng `Thu ngân tự chọn`, bật `Kích hoạt` → `Thêm dòng` → `Ngưỡng bill = 100000`, `Khu vực = Khu VIP`, `Loại giảm = Phần trăm`, `Giá trị = 5` → `Lưu`. | “Em tạo UUDAI_VIP5 giảm năm phần trăm cho hóa đơn từ một trăm nghìn tại Khu VIP. Chính sách này là thủ công, nên thu ngân phải chủ động chọn thay vì hệ thống tự áp dụng.” | Chính sách active, manual, khu `Khu VIP`, ngưỡng `100.000đ`, giảm `5%`. | Nếu điều kiện chưa hiện, bấm `Thêm dòng`; không đổi thành `Tự áp dụng`. |
-| `18:15–18:55` | `Win+7` / Opera `CASHIER-OPS` / `cashier01 / 123` | `Win+7` → `VIP1` → mở phiếu hiện có → tìm `Set cơm trưa văn phòng` → kiểm tra giá `159.000đ` → `Thêm món` → tại lựa chọn chọn `Coca-Cola lon` → xác nhận thêm → `Xem đơn hàng` → `Đang order` → `Gửi đi`. | “Trên VIP1, POS nhận giá một trăm năm mươi chín nghìn của variant Khu VIP và bắt buộc em chọn một nước dùng kèm; em chọn Coca-Cola lon rồi gửi Set. Phiếu bán giữ container để tính giá, còn từng component được tách theo trạm chế biến.” | VIP1 có Set giá `159.000đ`, lựa chọn Coca-Cola lon; gửi thành công, container không tạo dòng bếp. | Nếu POS không hiện đúng giá hoặc không bắt chọn, dừng vì variant hay Min/Max chưa đúng; không gửi Set sai cấu hình. |
-| `18:55–19:10` | `Win+5` / Brave `KITCHEN-OPS` / `kitchen02 / 123` | `Win+5` → xác nhận `Bếp Nóng 2` → `Chưa làm` → tìm `VIP1`; chỉ vào `Cơm gà xối mỡ`, không bấm trạng thái. | “Win cộng năm, kitchen02 tại Bếp Nóng 2 chỉ nhận component Cơm gà xối mỡ. Container Set cơm trưa văn phòng không có station nên không xuất hiện như một món bếp.” | `VIP1` có dòng `Cơm gà xối mỡ` tại `Bếp Nóng 2`; không có container Set và không có món ATC. | Nếu chưa thấy, bấm `Làm mới` và tìm `VIP1`; không chuyển sang `Win+6`. |
-| `19:10–19:30` | `Win+7` / Opera `CASHIER-OPS` / `cashier01 / 123` | `Win+7` → trên `VIP1` bấm `Thanh toán` → mở danh sách chính sách thủ công → chọn `Ưu đãi khách VIP 5%`; không chọn phương thức thanh toán, không bấm `Kết thúc`. | “Ở Thanh toán, ưu đãi VIP năm phần trăm không tự xuất hiện; em chủ động chọn đúng chính sách thủ công. Em dừng trước thanh toán để giữ luồng này độc lập.” | Dòng `Ưu đãi khách VIP 5%` hiện trên bill; VIP1 vẫn `OPEN`, unpaid. | Nếu chính sách không có trong danh sách, kiểm tra bill đạt `100.000đ` và đúng `Khu VIP`; không thanh toán. |
+**Điểm dừng:** T01 CLOSED; hóa đơn đã in/phát hành; drawer `cashier02` CLOSED; `Win+6` vẫn giữ nguyên hàng đợi ATC.
 
-**Điểm dừng:** `VIP1` vẫn mở và chưa thanh toán; không xử lý dòng component trên KDS.
+## Luồng 2 — Cấu hình Set Menu, giá theo khu và giảm giá manual (`09:30–17:30`)
 
-### 7.5. Luồng 4 — Kho và quy đổi đơn vị — `19:30–22:00`
+### A. Tạo Choice Category và Set Menu
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `19:30–20:10` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` / `Nhập/Xuất kho` | `Win+2` → đóng cửa sổ cũ → `Nhập/Xuất kho` → chọn `NVL_GAO_ST25 — Gạo ST25` → loại `Nhập kho` → số lượng `2` → đơn vị `kg` → bấm `Ghi nhập/xuất`. | “Tồn đầu là mười kilôgam. Em nhập thêm hai kilôgam bằng nút Ghi nhập/xuất, nên tồn mới phải là mười hai kilôgam.” | Toast ghi thành công; movement `+2 kg`; tồn chuyển `10 → 12 kg`. | Nếu tồn đầu không phải `10 kg`, dừng luồng kho; không dùng movement để che sai state chuẩn bị. |
-| `20:10–20:50` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` / `Nhập/Xuất kho` | Giữ item `NVL_GAO_ST25` → loại `Điều chỉnh tăng` → số lượng `500` → đơn vị `g` → chỉ preview `+0.5 kg` → bấm `Ghi nhập/xuất`. | “Hệ thống quy đổi năm trăm gam thành cộng không phẩy năm kilôgam trước khi ghi. Sau Điều chỉnh tăng, tồn đi từ mười hai lên mười hai phẩy năm kilôgam.” | Preview `+0.5 kg`; movement ghi `500 g`; tồn `12 → 12.5 kg`. | Nếu preview không phải `+0.5 kg`, không bấm `Ghi nhập/xuất`; kiểm tra lại đơn vị `g`. |
-| `20:50–21:30` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` / `Nhập/Xuất kho` | Giữ item `NVL_GAO_ST25` → loại `Hao hụt / hư hỏng` → số lượng `250` → đơn vị `g` → chỉ preview `-0.25 kg` → bấm `Ghi nhập/xuất`. | “Em ghi nhận hao hụt hai trăm năm mươi gam; preview là trừ không phẩy hai lăm kilôgam. Tồn vì vậy giảm từ mười hai phẩy năm xuống mười hai phẩy hai lăm kilôgam.” | Preview `-0.25 kg`; movement ghi `250 g`; tồn `12.5 → 12.25 kg`. | Nếu dấu preview là dương, không bấm `Ghi nhập/xuất`; chọn lại đúng `Hao hụt / hư hỏng`. |
-| `21:30–22:00` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` / `Tồn kho` | Đóng `Nhập/Xuất kho` sau ba lần dùng `Ghi nhập/xuất` → mở `Tồn kho` → tìm `NVL_GAO_ST25`; không bấm lại `Ghi nhập/xuất`. | “Tồn kho xác nhận NVL_GAO_ST25 bằng mười hai phẩy hai lăm kilôgam. Ba movement giữ nguyên đơn vị người dùng nhập và quy đổi nhất quán về đơn vị gốc kilôgam.” | `NVL_GAO_ST25 — Gạo ST25` hiển thị chính xác `12.25 kg`. | Nếu lưới chưa cập nhật, bấm `Làm mới` một lần; không ghi movement thứ tư. |
+| Thời gian | Màn hình | Bấm | Dữ liệu nhập / lời nói |
+|---|---|---|---|
+| `09:30–10:20` | `Win+2`, `owner` | `Loại lựa chọn` → `Tạo mới` | Tên `Chọn nước uống kèm`; Min `1`; Max `1`; thêm `Coca-Cola lon` giá thêm `0`, `Pepsi lon` giá thêm `0`; kích hoạt → `Lưu`. Nói: “Khách bắt buộc chọn đúng một loại nước, không thu thêm ngoài giá set.” |
+| `10:20–11:35` | `Win+2` | `Set Menu` → tìm `CB_TRUA_VAN_PHONG — Set cơm trưa văn phòng` → tick `Là Set Menu` | `Thêm component` → `Cơm gà xối mỡ`, SL `1`, tick `Cố định`; `Đính kèm` → `Chọn nước uống kèm`; `Lưu`. Nói: “Cơm gà xối mỡ là main component cố định và route BN2; nước là lựa chọn bắt buộc do khách quyết định.” |
 
-**Điểm dừng:** ledger có đúng ba movement trên sân khấu; tồn cuối `12.25 kg`.
+### B. Tạo variant giá riêng cho Khu VIP
 
-### 7.6. Luồng 5 — Ghép phiếu và trả món tại Bếp Nóng 2 — `22:00–25:30`
+| Thời gian | Màn hình | Bấm | Dữ liệu nhập / lời nói |
+|---|---|---|---|
+| `11:35–12:35` | `Win+2` | `Bảng giá bán` → chọn `PT-NIEM-YET` → tab `Điều kiện áp dụng` → `Thêm` | Mã `PV-KHU-VIP`; tên `Giá bán Khu VIP`; bỏ `Áp dụng mọi khu`; chọn duy nhất `Khu VIP`; không giới hạn ngày/giờ; kích hoạt → `Lưu`. Nói: “Variant chỉ áp dụng tại Khu VIP, khác Sảnh chính của Sale.” |
+| `12:35–13:15` | `Win+2` | Tab `Chi tiết` → tìm `Set cơm trưa văn phòng` → cột `PV-KHU-VIP` nhập `159000` → `Lưu giá (1)` | “Cùng một item có giá 159.000 đồng khi mở phiếu tại Khu VIP; khu khác vẫn lấy giá niêm yết nền.” |
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `22:00–22:40` | `Win+7` / Opera `CASHIER-OPS` / `cashier01 / 123` | `Win+7` → `Sơ đồ bàn` → mở `T04` → bấm `Ghép phiếu` → chọn phiếu đích `T05` → tại modal bấm `Ghép phiếu` để xác nhận. | “cashier01 ghép phiếu nguồn T04 vào phiếu đích T05. Hệ thống hợp nhất chi tiết bán hàng vào một phiếu đích và giữ dấu vết phiếu nguồn, không cộng tay hóa đơn.” | Toast ghép thành công; `T05` chứa dòng của cả hai phiếu; `T04` không còn là phiếu thanh toán độc lập. | Nếu `T05` không chọn được, đóng mọi panel bằng `X`; dùng cặp dự phòng `T06/T07` đã chuẩn bị bằng UI. |
-| `22:40–23:30` | `Win+7` / Opera `CASHIER-OPS` / `cashier01 / 123` | Mở `T05` → tìm dòng `Phở bò tái` trạng thái `DONE` → bấm `Trả hàng` → đặt `Số lượng trả = 1` → chọn `Lý do trả = Chất lượng không đạt` → nhập `Ghi chú thêm = Khách phản hồi món` → bấm `Xác nhận trả hàng`. | “Từ dòng Phở bò tái đã DONE, em trả đúng một phần ăn. Em chọn lý do Chất lượng không đạt và ghi chú Khách phản hồi món, nên nghiệp vụ có đủ căn cứ và audit thay vì âm số lượng trực tiếp.” | Có dòng trả số lượng `-1` trong tab `Đang order`, liên kết món gốc, lý do `Chất lượng không đạt` và ghi chú `Khách phản hồi món`. | Nếu món không ở `DONE`, dừng; không dùng Hủy món thay cho Trả hàng. |
-| `23:30–24:00` | `Win+7` / Opera `CASHIER-OPS` / `cashier01 / 123` | Trong `T05` → tab `Đang order` → chọn dòng trả `Phở bò tái -1` → bấm `Gửi đi` → chờ toast → bấm `X` đóng panel. | “Dòng trả chỉ đến bếp sau khi em bấm Gửi đi. Em đóng panel T05 để giải phóng khóa trước khi bếp xử lý quyết định hoàn nguyên liệu.” | Toast gửi thành công; return line rời `Đang order`; panel `T05` đóng. | Nếu gửi lỗi, giữ nguyên dòng để đọc lỗi; không chuyển sang KDS khi chưa có toast thành công. |
-| `24:00–24:40` | `Win+5` / Brave `KITCHEN-OPS` / `kitchen02 / 123` | `Win+5` → xác nhận `Bếp Nóng 2` → tìm return của bàn `T05` → bấm `Xử lý` → trỏ lần lượt `Không hoàn NVL` và `Có hoàn NVL`; chưa xác nhận. | “Return của T05 chỉ xuất hiện trên Win cộng năm, kitchen02, Bếp Nóng 2. Bếp có hai quyết định minh bạch: Không hoàn NVL khi nguyên liệu không thể tái sử dụng, hoặc Có hoàn NVL khi nghiệp vụ cho phép nhập lại.” | Modal `Xử lý món trả lại` mở đúng `T05`, đúng `Phở bò tái ×1`, thấy cả hai lựa chọn restock. | Nếu thấy bàn khác, bấm `Huỷ` modal và tìm lại `T05`; không mở `Win+6`. |
-| `24:40–25:30` | `Win+5` / Brave `KITCHEN-OPS` / `kitchen02 / 123` | Trong modal chọn `Có hoàn NVL` → chọn `Hoàn full` → chỉ danh sách nguyên liệu → bấm `Xác nhận xử lý`. | “Trong tình huống này em chọn Có hoàn NVL và Hoàn full theo định mức của một Phở bò tái. Nút Xác nhận xử lý hoàn tất return và sinh movement hoàn kho có truy vết.” | Toast xử lý thành công; return của `T05` rời hàng chờ; movement hoàn kho được tạo theo full BOM. | Nếu BOM không tải, không xác nhận tùy chỉnh; giữ modal và giải thích dữ liệu return đã đến đúng trạm. |
+### C. Tạo chính sách giảm giá thủ công
 
-**Điểm dừng:** return được xử lý tại `Bếp Nóng 2`; không thao tác `Win+6`; `T06/T07` chỉ dùng khi cặp chính không thể tiếp tục.
+| Thời gian | Màn hình | Bấm | Dữ liệu nhập / lời nói |
+|---|---|---|---|
+| `13:15–14:30` | `Win+2` | `Chính sách giảm giá` → `Tạo mới` → `Thêm dòng` | Mã `GIAM_SET_2`; tên `Mua 2 set giảm 30.000đ`; loại `Mua ≥ N món Y → giảm`; cách áp dụng `Thu ngân tự chọn`; món `Set cơm trưa văn phòng`; số lượng `2`; khu `Khu VIP`; loại giảm `Số tiền cố định`; giá trị `30000`; kích hoạt → `Lưu`. Nói: “Policy chỉ đủ điều kiện khi một phiếu VIP mua ít nhất hai set và thu ngân phải chủ động chọn.” |
 
-### 7.7. Luồng 6 — Báo cáo và hai tương tác AI — `25:30–29:30`
+### D. Kiểm chứng trên OMS
 
-Mười câu một dòng dưới đây phải nói đúng nhịp; tất cả đều ở `Win+2`, Chrome `ERP-OWNER`, `owner / 123`, cửa sổ `Báo cáo`, với bộ lọc bảy ngày giao dịch OMS thật `D-7` đến `D-1`.
+| Thời gian | Màn hình | Bấm | Nói |
+|---|---|---|---|
+| `14:30–15:25` | `Win+7`, `cashier01` | `Vào ca` → `Quầy Trung Tâm` → tiền đầu ca `1.000.000đ` → `Vào ca`; sau đó `Sơ đồ bàn` → khu `Khu VIP` → `VIP1` → `Mở phiếu`, `2` khách → thêm `Set cơm trưa văn phòng ×2`; set thứ nhất chọn Coca-Cola, set thứ hai chọn Pepsi → `Gửi đi` → `X` | “Sau khi ca Sale đã đóng, cashier01 mở ca vận hành tiếp theo. Tại VIP1, POS lấy đúng giá variant 159.000 đồng mỗi set và bắt buộc chọn nước cho từng set.” |
+| `15:25–15:55` | `Win+5`, `kitchen02` | `BN2` → ticket `VIP1` → `Bắt đầu` → `Sẵn sàng`; đổi station sang `BL` → xử lý Coca-Cola/Pepsi của `VIP1` → đổi lại `BN2` | “Main component đến Bếp Nóng 2, nước đến Bếp Lạnh. Hai station xử lý độc lập nhưng cùng thuộc một set trên phiếu VIP1.” |
+| `15:55–16:25` | `Win+4`, `order01` | `Chờ lên món` → `VIP1` → chọn tất cả → `Đã lên món` → `X` | “Phục vụ xác nhận đủ component và lựa chọn đã lên bàn.” |
+| `16:25–17:10` | `Win+7`, `cashier01` | Mở `VIP1` → `Thanh toán` → mở danh sách chính sách → chọn `GIAM_SET_2` → `Áp dụng` | “Hệ thống không tự áp dụng policy này. Khi thu ngân chọn thủ công, điều kiện số lượng hai set được kiểm tra và giảm đúng 30.000 đồng.” |
+| `17:10–17:30` | `Win+7` | Thanh toán tiền mặt đủ số tiền → để hệ thống close/print theo cấu hình; đóng panel | “Phiếu VIP1 hoàn tất với giá theo khu và chính sách manual vừa tạo.” |
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `25:30–25:36` | `Win+2` / `ERP-OWNER` / `owner / 123` | `Win+2` → mở `Báo cáo` → tab `Báo cáo doanh thu tổng thể`. | “Doanh thu tổng thể gom KPI, xu hướng và cơ cấu doanh thu theo bộ lọc.” | KPI và biểu đồ có dữ liệu. | Nếu tab tải chậm, nói câu rồi chuyển tiếp. |
-| `25:36–25:42` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Doanh thu`. | “Doanh thu phân rã tiền hàng, giảm giá, thuế, phí và phương thức thanh toán theo thời gian.” | Bảng phân rã doanh thu hiện. | Không đổi bộ lọc. |
-| `25:42–25:48` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Danh sách phiếu`. | “Danh sách phiếu đối soát từng phiếu đã đóng và mở được chi tiết.” | Lưới phiếu bảy ngày hiện. | Không mở một phiếu trong nhịp này. |
-| `25:48–25:54` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Bán hàng`. | “Bán hàng cho thấy từng dòng món, số lượng, giá và giảm giá trong phiếu.” | Chi tiết dòng bán hiện. | Không drill-down. |
-| `25:54–26:00` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Danh mục`. | “Danh mục so sánh số lượng và doanh thu giữa các nhóm món.” | Biểu đồ/bảng theo danh mục hiện. | Không đổi quầy. |
-| `26:00–26:06` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Món hàng`. | “Món hàng tổng hợp số lượng, doanh thu, giảm giá và số phiếu của từng món.” | Lưới món vận hành hiện, không có món ATC. | Nếu thấy món ATC, dừng phần báo cáo. |
-| `26:06–26:12` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Top bán chạy`. | “Top bán chạy xếp hạng món theo doanh thu hoặc số lượng để hỗ trợ quyết định.” | Xếp hạng và biểu đồ thanh hiện. | Giữ mặc định xếp hạng. |
-| `26:12–26:18` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Ca làm việc`. | “Ca làm việc đối chiếu tiền đầu ca, doanh thu tiền mặt, tiền cuối ca và chênh lệch.” | Lưới ca có cột chênh lệch. | Không mở ca chi tiết. |
-| `26:18–26:24` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Nguyên liệu`. | “Nguyên liệu cho biết lượng tiêu thụ, tồn hiện tại và tỷ lệ sử dụng theo định mức.” | Lưới tiêu thụ nguyên liệu hiện. | Không chỉnh kho từ báo cáo. |
-| `26:24–26:30` | `Win+2` / `ERP-OWNER` / `owner / 123` | Bấm tab `Tồn kho`. | “Tồn kho cảnh báo mặt hàng đủ, thấp hoặc âm so với ngưỡng.” | Badge trạng thái tồn hiện. | Không bật bộ lọc khác. |
-| `26:30–27:25` | `Win+2` / `ERP-OWNER` / `owner / 123` | Quay lại `Báo cáo doanh thu tổng thể` → đặt từ `D-7` đến `D-1`, quầy `Quầy Trung Tâm`, khu/ca `Tất cả` → áp dụng → bấm `Phân tích bằng AI`. | “Bảy điểm trên báo cáo đến từ bảy ngày giao dịch OMS thật, mỗi ngày đều có doanh thu khác không và chỉ dùng năm món vận hành. Em bấm Phân tích bằng AI để gửi chính dữ liệu cùng bộ lọc đang xem vào trợ lý.” | Báo cáo có bảy ngày khác 0; panel AI mở và bắt đầu phân tích report hiện tại. | Nếu báo cáo trống, dừng AI; không đổi sang khoảng có dữ liệu ATC. |
-| `27:25–28:00` | `Win+2` / `ERP-OWNER` / `owner / 123` | Chờ phản hồi đầu tiên → chỉ phần giải thích báo cáo trong panel. | “Tương tác thứ nhất giải thích trực tiếp KPI, xu hướng và dữ liệu của báo cáo hiện tại, nên nhận định luôn gắn với bộ lọc người quản lý đang xem.” | Phản hồi AI đầu tiên có diễn giải số liệu của report, không phải câu trả lời chung. | Nếu phản hồi chậm, mở hội thoại chạy thử trên cùng bộ lọc bảy ngày. |
-| `28:00–28:20` | `Win+2` / `ERP-OWNER` / `owner / 123` | Trong panel bấm `+ Mới` → nhập `Phân tích doanh thu từng ngày trong 7 ngày gần nhất và bắt buộc trình bày bằng biểu đồ đường.` → bấm `Gửi`. | “Tương tác thứ hai là một yêu cầu mới: Phân tích doanh thu từng ngày trong bảy ngày gần nhất và bắt buộc trình bày bằng biểu đồ đường.” | Tin nhắn người dùng hiện đúng nguyên văn; trạng thái AI đang xử lý. | Nếu ô chưa sạch, bấm `+ Mới` lại trước khi nhập; không sửa câu hỏi. |
-| `28:20–29:30` | `Win+2` / `ERP-OWNER` / `owner / 123` | Khi phản hồi xong, trỏ lần lượt phần nhận định, bảy ngày, chuỗi doanh thu, rồi biểu đồ đường render ngay trong chat. | “Trợ lý trả cả nhận định, bảy mốc ngày, chuỗi doanh thu và biểu đồ đường ngay trong hội thoại. Người quản lý có thể kiểm tra số liệu nền trước khi dùng phần diễn giải để ra quyết định.” | Chat có narrative, đủ bảy date labels, revenue series và line chart nội tuyến. | Nếu chart chưa render, giữ phần narrative và chuỗi số; mở hội thoại chạy thử cùng câu hỏi, không gửi lặp. |
+**Điểm dừng:** VIP1 CLOSED; `PV-KHU-VIP`, `GIAM_SET_2` và `Chọn nước uống kèm` tồn tại; `Win+5` đã trở lại `BN2`; drawer `cashier01` tiếp tục OPEN.
 
-**Điểm dừng:** giữ nguyên báo cáo và panel AI để làm nền cho kết luận; không xuất Excel trên sân khấu.
+## Luồng 3 — Trả món DONE và hoàn nguyên liệu (`17:30–21:30`)
 
-### 7.8. Kết luận — `29:30–30:00`
+| Thời gian | Màn hình | Bấm | Nói |
+|---|---|---|---|
+| `17:30–18:00` | `Win+2`, `owner` | `Tồn kho` → tìm `NVL_MUC_ONG — Mực ống` | “Sau khi Mực chiên giòn của T04 đã được nấu, tồn Mực ống hiện tại là X kilôgam. Đây là mốc trước khi hoàn.” |
+| `18:00–19:05` | `Win+7`, `cashier01` | `Sơ đồ bàn` → `T04` → tab chi tiết → dòng `Mực chiên giòn` trạng thái DONE → `Trả hàng` → số lượng `1` → lý do `Chất lượng không đạt` → ghi chú `Khách phản hồi món` → xác nhận | “Chỉ món đã DONE mới đi vào luồng trả sau chế biến. Dòng trả giữ liên kết món gốc, số lượng, lý do và ghi chú.” |
+| `19:05–19:35` | `Win+7` | Tab `Đang order` → chọn dòng trả `Mực chiên giòn -1` → `Gửi đi` → chờ toast → `X` | “Dòng trả chỉ tới bếp sau khi em bấm Gửi đi.” |
+| `19:35–20:35` | `Win+5`, `kitchen02` | `BN2` → đúng return bàn `T04` → `Xử lý` → chỉ hai lựa chọn `Không hoàn NVL` và `Có hoàn NVL` → chọn `Có hoàn NVL` → `Hoàn full` → `Xác nhận xử lý` | “Bếp quyết định nguyên liệu có thể nhập lại hay không. Tình huống này em chọn Có hoàn NVL và Hoàn full theo BOM của một Mực chiên giòn.” |
+| `20:35–21:30` | `Win+2`, `owner` | `Tồn kho` → `Làm mới` → tìm `NVL_MUC_ONG` → mở lịch sử movement nếu cần | “Mực chiên giòn dùng 0,18 kilôgam Mực ống cho một phần. Sau hoàn full, tồn chuyển từ X lên X cộng 0,18 kilôgam và có movement hoàn kho truy vết return.” |
 
-| Thời gian | Màn hình / profile / tài khoản | Bấm chính xác | Nói nguyên văn | State phải nhìn thấy | Nếu lệch |
-|---|---|---|---|---|---|
-| `29:30–30:00` | `Win+2` / Chrome `ERP-OWNER` / `owner / 123` | Không bấm; giữ báo cáo và biểu đồ AI. | “Em đã hoàn thành sáu luồng: Sale end-to-end, điều phối ATC, cấu hình bán hàng, kho và quy đổi, ghép phiếu với trả món, báo cáo và AI. ATC được cô lập tại Bếp Nóng, còn toàn bộ chế biến vận hành chạy tại Bếp Nóng 2. Các luồng dùng chung hệ thống nhưng tách bàn, món, tài khoản và trạng thái để có thể phục hồi độc lập. Phần trình bày của em xin kết thúc.” | Báo cáo bảy ngày và line chart AI vẫn hiện; đồng hồ chạm `30:00`. | Nếu còn dưới 10 giây, nói hai câu đầu và câu kết; dừng đúng `30:00`. |
+**Điểm dừng:** return đã xử lý; `Mực ống = X + 0,18 kg`. Không thanh toán T04 trong phần demo.
 
-## 8. Checklist khóa trước giờ bảo vệ
+Nếu muốn minh họa nhánh không hoàn nguyên liệu ở buổi khác, reset state T04 trước rồi chọn `Không hoàn NVL`; không thực hiện cả hai nhánh trên cùng một return.
 
-Sáu cổng rehearsal dưới đây đều là **PENDING — chưa được xác nhận** cho đến khi quan sát trực tiếp trong buổi diễn tập; không đánh dấu đạt chỉ từ kiểm tra tĩnh hoặc nội dung runbook.
+## Luồng 4 — Reservation (`21:30–25:00`)
 
-- [ ] `Win+1` đến `Win+7` đều mở đúng profile/cửa sổ và tài khoản ghi ở mục 2.
-- [ ] `kitchen01` bị khóa tại `BN — Bếp Nóng`; `kitchen02` bị khóa tại `BN2 — Bếp Nóng 2`.
-- [ ] Chín món ATC vẫn thuộc `BN`; năm món vận hành thuộc `BN2`.
-- [ ] `atc_demo_seed.sql` báo `63/9/PASS`.
-- [ ] `atc_demo_scenario.sql` báo `9/9/1/PASS`.
-- [ ] `T01` trống, không khóa và không có phiếu mở.
-- [ ] `T04`/`T05` đều `OPEN`, món `DONE`, unpaid; cặp backup ghép-trả `T06`/`T07` chưa bị chạm.
-- [ ] `T08`/`T09`/`T10`/`VIP3`/`VIP4` chỉ dành cho hàng đợi ATC có marker.
-- [ ] Không món ATC nào xuất hiện trong Sale, Set Menu, trả món hoặc báo cáo bảy ngày.
-- [ ] Hàng đợi ATC không chứa operational row không có marker.
-- [ ] Báo cáo có đúng bảy ngày doanh thu khác 0 từ giao dịch OMS thật.
-- [ ] `Win+5` chỉ thấy ticket vận hành tại `Bếp Nóng 2`; `Win+6` chỉ thấy chín món ATC tại `Bếp Nóng`.
-- [ ] `GIAM10` active/auto; `PV-VIP-UUDAI`, `Chọn nước dùng kèm`, `UUDAI_VIP5` chưa tồn tại trước Luồng 3.
-- [ ] API health `200`; backend/NextERP env đúng môi trường; `db-config.sql` đã nạp sau `ConfigValueSeeder`; API đã restart.
-- [ ] Azure OpenAI, MInvoice và Print Service đã smoke-test; không dùng tra cứu MST vì `einvoice.taxlookup_api_key` chưa có.
-- [ ] `NVL_GAO_ST25` bắt đầu đúng `10 kg`; `VIP1` open/unpaid; drawer `cashier01` đang mở.
-- [ ] **PENDING rehearsal:** Top 8 ban đầu đúng chính xác: Mì xào hải sản; Gỏi gà xé phay; Bún bò Huế; Nộm sứa hoa chuối; Gỏi tôm càng; Phở gà; Cơm gà Hải Nam; Lẩu riêu cua bắp bò.
-- [ ] **PENDING rehearsal:** `Lẩu hải sản` nhìn thấy trong hàng đợi nhưng không xuất hiện trong Top 8.
-- [ ] **PENDING rehearsal:** `In tạm tính` tạo đúng bản in vật lý hoặc print job dự kiến, và thao tác đóng phiếu bằng `Kết thúc` tạo final receipt job.
-- [ ] **PENDING rehearsal:** MInvoice trả đúng phản hồi `issued` hoặc `pending` đã chốt để dùng cho rehearsal fallback.
-- [ ] **PENDING rehearsal:** `Phân tích bằng AI` giải thích đúng báo cáo hiện tại và bộ lọc đang hiển thị.
-- [ ] **PENDING rehearsal:** Một AI chat mới trả lời đúng prompt `Phân tích doanh thu từng ngày trong 7 ngày gần nhất và bắt buộc trình bày bằng biểu đồ đường.` và render biểu đồ đường nội tuyến trong chat.
+| Thời gian | Màn hình | Bấm | Nói |
+|---|---|---|---|
+| `21:30–22:10` | `Win+7`, `cashier01` | `Đặt bàn` → chọn ngày hiện tại → ca đúng giờ → mốc giờ cách hiện tại ít nhất `2 giờ` → `Tạo đặt bàn` | “Thu ngân xem lịch theo ngày, ca và mốc giờ. Cấu hình hiện tại yêu cầu đặt trước tối thiểu hai giờ.” |
+| `22:10–23:10` | `Win+7` | Nhập tên `Lê Hoàng Nam`; điện thoại `0908123456`; số khách `4`; ghi chú `Khách đến sớm`; chọn bàn `T02` → `Xác nhận đặt bàn` | “Reservation giữ thông tin khách, thời điểm và bàn T02; bàn này không trùng T01, VIP1 hoặc T04.” |
+| `23:10–23:40` | `Win+7` | `Danh sách đặt bàn` → tìm khách `Lê Hoàng Nam` → mở chi tiết | “Danh sách đặt bàn là nơi thu ngân theo dõi trạng thái BOOKED và bàn đã gán.” |
+| `23:40–24:35` | `Win+7` | `Check-in khách` → xác nhận bàn `T02` → `Xác nhận check-in & mở bàn` | “Khách đến sớm. Check-in chuyển reservation sang trạng thái đã tiếp nhận và chỉ lúc này hệ thống mới mở ticket gắn với reservation.” |
+| `24:35–25:00` | `Win+7` | Chỉ màn menu/ticket T02 → `X` đóng panel | “Từ đây T02 đi tiếp vào cùng luồng order tiêu chuẩn. Em dừng tại điểm mở phiếu để không tạo thêm hàng đợi bếp.” |
 
-## 9. Bảng cứu hộ theo hợp đồng hai trạm
+**Điểm dừng:** reservation đã check-in; T02 có ticket OPEN nhưng chưa có món; drawer `cashier01` vẫn OPEN.
 
-Không dùng SQL để cứu Sale, cấu hình, kho, ghép/trả hoặc báo cáo. Chỉ hai script mục 6 được phép phục hồi phần ATC.
+## Luồng 5 — Báo cáo tháng 7 và AI (`25:00–29:30`)
 
-| Sự cố | Cách cứu hộ ngay | Câu nói ngắn trên sân khấu |
-|---|---|---|
-| Hàng đợi `BN — Bếp Nóng` có operational row không marker | Xác định bàn của dòng; dùng đúng OMS/KDS để hoàn tất hoặc hủy operational row trước. Chỉ sau khi `BN` sạch mới chạy lại `atc_demo_scenario.sql`, làm mới `Win+6`, kiểm tra `9/9/1/PASS`. | “Em làm sạch giao dịch vận hành ngoài kịch bản rồi khôi phục snapshot ATC độc lập.” |
-| Hàng đợi `BN2 — Bếp Nóng 2` có dòng lạ | Trên `Win+5`, tìm theo mã bàn; chỉ tiếp tục dòng dự kiến của `T01`, `T04` hoặc `T05`. Không xóa hàng loạt, không chạy script ATC, không chuyển sang `Win+6`. | “Em định vị đúng ticket vận hành theo bàn trước khi tiếp tục.” |
-| `T01` không trống hoặc bị khóa | Đóng panel bằng `X`; hoàn tất/hủy phiếu qua OMS hoặc phục hồi snapshot ứng dụng/cơ sở dữ liệu đã chuẩn bị trước luồng. Kiểm tra lại T01 empty/unlocked rồi chạy lại Sale từ đầu trên chính T01; không đổi sang bàn khác. | “Em phục hồi đúng bàn Sale về trạng thái chuẩn rồi chạy lại luồng.” |
-| `T04/T05` không thể ghép hoặc không còn `DONE` | Dùng cặp UI-prepared `T06/T07`; thực hiện lại ghép/trả hoàn toàn bằng OMS/KDS `Bếp Nóng 2`. | “Em chuyển sang cặp phiếu phục hồi có cùng trạng thái nghiệp vụ.” |
-| GIAM10 không tự áp dụng | Kiểm tra lại ngưỡng và tổng tiền trên màn hình; làm mới phiếu một lần. Không chọn GIAM10 thủ công để giả lập tự động. | “Em giữ nguyên tiêu chí tự động và kiểm tra lại điều kiện của hóa đơn.” |
-| Máy in không phản hồi | Chỉ vào toast/tác vụ print job rồi tiếp tục; không bấm nút in hoặc `Kết thúc` lặp lại. | “Hệ thống đã tạo tác vụ; thiết bị ngoại vi xử lý hàng đợi in.” |
-| MInvoice không phản hồi | Dừng ở modal hóa đơn với thông tin người mua và dòng hàng; không bấm `Xuất hóa đơn` lần hai. | “Dữ liệu phát hành đã được chuẩn hóa và trạng thái tích hợp được theo dõi trên phiếu.” |
-| Tồn kho không đúng mốc | Dừng trước `Ghi nhập/xuất`; đối chiếu ledger bằng UI. Sau buổi trình bày dùng movement bù, không xóa lịch sử. | “Em dừng trước khi ghi để bảo toàn sổ movement.” |
-| AI phản hồi chậm | Giữ báo cáo hiện tại; mở hội thoại đã chạy thử với cùng bộ lọc và đúng câu hỏi biểu đồ đường. | “Đây là phân tích được tạo từ cùng bảy ngày giao dịch đang hiển thị.” |
+| Thời gian | Màn hình | Bấm | Nói |
+|---|---|---|---|
+| `25:00–25:35` | `Win+2`, `owner` | `Báo cáo` → `Báo cáo doanh thu tổng thể` → từ `01/07/2026` đến `31/07/2026` → quầy `Quầy Trung Tâm`, khu/ca `Tất cả` → áp dụng | “Bộ dữ liệu cố định có 31 ngày và 62 phiếu đã đóng trong tháng 7/2026. Nó chỉ dùng năm món vận hành và không tạo order KDS.” |
+| `25:35–26:10` | `Win+2` | Tab `Doanh thu` rồi `Danh sách phiếu` | “Doanh thu phân rã tiền hàng, giảm giá, VAT và phương thức thanh toán. Danh sách phiếu cho phép đối soát xuống từng snapshot đã đóng.” |
+| `26:10–26:40` | `Win+2` | Tab `Món hàng` rồi `Top bán chạy` | “Báo cáo món tổng hợp số lượng, doanh thu và số phiếu; Top bán chạy xếp hạng các món vận hành. Không có món ATC trong tập này.” |
+| `26:40–27:05` | `Win+2` | Tab `Nguyên liệu` | “Nguyên liệu lấy từ movement DEDUCT tháng 7, thể hiện mức tiêu hao thật theo BOM nhưng không làm thay đổi tồn hiện tại của ngày demo.” |
+| `27:05–27:45` | `Win+2` | Quay lại `Báo cáo doanh thu tổng thể` → `Phân tích bằng AI` | “Nút Phân tích bằng AI gửi chính dữ liệu và bộ lọc đang xem vào một hội thoại mới, nên phần giải thích bám vào KPI tháng 7 thay vì trả lời chung.” |
+| `27:45–28:10` | `Win+2` | Trong AI panel, chỉ phần tóm tắt, xu hướng và cảnh báo | “AI giải thích xu hướng doanh thu, ngày nổi bật và các điểm cần chú ý từ report hiện tại.” |
+| `28:10–28:30` | `Win+2` | `+ Mới` → nhập prompt dưới đây → `Gửi` | “Em tạo một session độc lập để hỏi sâu bảy ngày cuối tháng và yêu cầu trực quan hóa.” |
+| `28:30–29:30` | `Win+2` | Chỉ câu trả lời và biểu đồ nội tuyến | “Trợ lý trả nhận định, chuỗi doanh thu theo ngày và render biểu đồ đường ngay trong hội thoại để người quản lý kiểm tra.” |
 
-## 10. Tự kiểm nhịp và ranh giới
+Prompt cố định:
 
-- Tổng: `00:00–30:00 = 30 phút` đúng tuyệt đối.
-- Giới thiệu `0:30`; Sale `9:00`; ATC `4:00`; cấu hình `6:00`; kho `2:30`; ghép/trả `3:30`; báo cáo/AI `4:00`; kết luận `0:30`.
-- Mọi lần `Bắt đầu`/`Sẵn sàng`/xử lý return vận hành đều ở `Win+5` / `kitchen02` / `Bếp Nóng 2`.
-- Mọi thao tác ATC đều ở `Win+6` / `kitchen01` / `Bếp Nóng`; ATC không bấm `Xong`.
-- Sale chỉ dùng `T01`; cấu hình chỉ dùng `VIP1`; ATC chỉ dùng `T08/T09/T10/VIP3/VIP4`.
-- Ghép/trả dùng `T04/T05`; `T06/T07` chỉ phục hồi ghép/trả.
+```text
+Phân tích doanh thu từng ngày từ 25/07/2026 đến 31/07/2026, nêu ngày cao nhất, ngày thấp nhất và bắt buộc vẽ biểu đồ đường ngay trong đoạn chat.
+```
+
+**Điểm dừng:** giữ nguyên báo cáo và biểu đồ AI trên màn hình để kết luận.
+
+## 8. Kết luận (`29:30–30:00`)
+
+Không bấm thêm. Nói:
+
+> “Em đã hoàn thành năm luồng: Sale end-to-end có điều phối ATC, cấu hình Set Menu với giá theo khu và giảm giá thủ công, trả món có quyết định hoàn nguyên liệu, Reservation, cùng báo cáo và AI. ATC được cô lập tại Bếp Nóng; toàn bộ vận hành trực tiếp đi Bếp Nóng 2; lịch sử tháng 7 không tạo hàng đợi bếp. Các luồng dùng bàn và state riêng nên có thể chuẩn bị, chạy và phục hồi độc lập.”
+
+## 9. Checklist bắt buộc trước giờ bảo vệ
+
+- [ ] `Win+1…Win+7` đúng profile, tài khoản và màn hình chờ.
+- [ ] API health `200`; `db-config.sql` đã chạy; Azure OpenAI, MInvoice, Print Service đã smoke-test.
+- [ ] `Seed__Demo=false`, `Seed__PresentationBaseline=false`, `Seed__PresentationReportHistory=false` sau lần seed đầu.
+- [ ] Báo cáo `01/07/2026–31/07/2026` có 31 ngày, 62 phiếu, CASH và QR.
+- [ ] Báo cáo tháng 7 chỉ có 5 món vận hành, không có 9 món ATC.
+- [ ] Database không có `Order`/`OrderItem` mang mã `RPT-202607-*`; KDS không có ticket báo cáo.
+- [ ] `Win+6` là `kitchen01`, station `BN`; ATC Top 8 hiển thị đúng rehearsal; không có operational row.
+- [ ] `Win+5` là `kitchen02`, station `BN2`; không có ticket lạ trước Sale.
+- [ ] T01, VIP1, T02 trống và không khóa.
+- [ ] T04 OPEN/unpaid; `Mực chiên giòn ×1` DONE; đã ghi lại `X kg` Mực ống.
+- [ ] Trước khi bắt đầu Luồng 1, cả drawer `cashier02` và `cashier01` đều CLOSED; T04 vẫn OPEN để được tự chuyển sang drawer kế tiếp.
+- [ ] `Set cơm trưa văn phòng` chưa là Set Menu.
+- [ ] Chưa có `Chọn nước uống kèm`, `PV-KHU-VIP`, `GIAM_SET_2`.
+- [ ] `GIAM10` active và auto; tổng Sale `Phở bò tái ×3 + Chả giò rế ×1 = 306.000đ` trước VAT/giảm giá.
+- [ ] In tạm tính, auto-close/auto-print và MInvoice đã được rehearsal đúng một lần, không in/phát hành lặp.
+- [ ] Reservation tạo được ở thời điểm cách hiện tại ít nhất 2 giờ và check-in mở được T02 bằng drawer `cashier01`.
+- [ ] Prompt AI cố định đã chạy thử và render biểu đồ đường trong chat.
+
+## 10. Cứu hộ nhanh
+
+| Sự cố | Xử lý |
+|---|---|
+| ATC sai thứ tự hoặc thiếu dữ liệu | Dừng thao tác `Win+6`; chạy lại đúng hai script ATC; kiểm tra output rồi refresh KDS. Không sửa món ATC qua OMS. |
+| Sale đi nhầm `BN` | Dừng demo Sale; kiểm tra route của đúng món. Không xử lý operational row trên màn ATC. |
+| T01/VIP1/T02 bị khóa | Đóng tất cả panel bằng `X`, chờ poll/refresh; không đổi sang bàn thuộc luồng khác. |
+| `GIAM10` không tự áp dụng | Kiểm tra subtotal 306.000đ và trạng thái policy; không chọn GIAM10 thủ công để giả lập. |
+| Variant VIP không lên giá 159.000đ | Kiểm tra ticket đúng `VIP1/Khu VIP`, `PV-KHU-VIP` active và giá đã bấm `Lưu giá (1)`. |
+| `GIAM_SET_2` không đủ điều kiện | Kiểm tra phiếu có đúng `Set cơm trưa văn phòng ×2`, policy manual, khu VIP và fixed amount 30.000đ. |
+| Return không xuất hiện | Kiểm tra dòng âm đã bấm `Gửi đi`, món gốc DONE và đang xem `BN2`, đúng bàn T04. |
+| Tồn không tăng 0,18 kg | Mở lịch sử movement, kiểm tra đã chọn `Có hoàn NVL` + `Hoàn full`; không tạo điều chỉnh tay để che lỗi. |
+| Reservation không tạo được | Chọn mốc giờ cách hiện tại ít nhất 2 giờ; kiểm tra T02 trống. |
+| Reservation check-in không mở phiếu | Kiểm tra drawer `cashier01` còn OPEN tại Quầy Trung Tâm. |
+| Báo cáo tháng 7 trống | Kiểm tra flag report history đã chạy một lần và filter đúng `01/07/2026–31/07/2026`; không bật `Seed__Demo`. |
+| AI chậm | Giữ report hiện tại; mở hội thoại rehearsal có cùng bộ lọc và đúng prompt cố định. |
