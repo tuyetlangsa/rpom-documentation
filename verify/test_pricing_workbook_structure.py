@@ -18,6 +18,7 @@ from scripts.pricing_workbook.reference_sheets import (
     build_rounding_sheet,
 )
 from scripts.pricing_workbook.styles import Palette, add_list_validation, write_table
+from scripts.pricing_workbook.test_matrix_sheet import build_test_matrix_sheet
 
 
 class StyleHelpersTests(unittest.TestCase):
@@ -315,6 +316,66 @@ class LineAndRollupTests(unittest.TestCase):
         ):
             self.assertIn(value, values)
 
+
+class TestMatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.workbook = _new_approved_workbook()
+        build_formula_reference_sheet(
+            self.workbook, self.workbook["10_FORMULA_REFERENCE"]
+        )
+        build_test_matrix_sheet(self.workbook, self.workbook["09_TEST_MATRIX"])
+        self.worksheet = self.workbook["09_TEST_MATRIX"]
+
+    def test_matrix_has_exact_columns_and_all_50_catalog_cases(self):
+        headers = [self.worksheet.cell(5, column).value for column in range(1, 12)]
+        self.assertEqual(
+            headers,
+            [
+                "TestCaseId",
+                "Group",
+                "Scenario",
+                "Field",
+                "Expected",
+                "BackendActual",
+                "Tolerance",
+                "Difference",
+                "Status",
+                "FormulaId",
+                "BackendReference",
+            ],
+        )
+        self.assertEqual(self.worksheet.max_row - 5, 50)
+
+    def test_blank_actual_is_not_checked_and_zero_is_a_real_value(self):
+        self.assertEqual(
+            self.worksheet["I6"].value,
+            '=IF(F6="","NOT CHECKED",IF(ABS(F6-E6)<=G6,"PASS","FAIL"))',
+        )
+        self.assertEqual(self.worksheet["H6"].value, '=IF(F6="","",F6-E6)')
+        self.assertEqual(self.worksheet["F6"].fill.fgColor.rgb, Palette.EDITABLE)
+
+    def test_matrix_has_three_status_conditional_format_rules(self):
+        rules = list(self.worksheet.conditional_formatting)
+        self.assertEqual(len(rules), 1)
+        rule_bucket = self.worksheet.conditional_formatting[rules[0]]
+        self.assertEqual(len(rule_bucket), 3)
+
+    def test_every_formula_id_is_present_in_reference_sheet(self):
+        matrix_ids = {
+            self.worksheet.cell(row, 10).value
+            for row in range(6, self.worksheet.max_row + 1)
+        }
+        reference_values = _flatten_values(self.workbook["10_FORMULA_REFERENCE"])
+        self.assertTrue(matrix_ids <= reference_values)
+
+    def test_representative_expected_values_link_to_calculation_sheets(self):
+        expected_by_case = {
+            self.worksheet.cell(row, 1).value: self.worksheet.cell(row, 5).value
+            for row in range(6, self.worksheet.max_row + 1)
+        }
+        self.assertEqual(expected_by_case["TC-037"], "='07_LINE_CALCULATOR'!X12")
+        self.assertEqual(expected_by_case["TC-040"], "='08_TICKET_ROLLUP'!I7")
+        self.assertEqual(expected_by_case["TC-047"], "='08_TICKET_ROLLUP'!S15")
 
 if __name__ == "__main__":
     unittest.main()
