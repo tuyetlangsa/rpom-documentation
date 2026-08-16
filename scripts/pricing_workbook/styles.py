@@ -7,6 +7,7 @@ from typing import Iterable, Sequence
 
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -86,6 +87,7 @@ def write_table(
     calculated_columns: set[int] | None = None,
     reference_columns: set[int] | None = None,
     freeze: bool = True,
+    table_name: str | None = None,
 ) -> TableRange:
     editable_columns = editable_columns or set()
     calculated_columns = calculated_columns or set()
@@ -121,6 +123,16 @@ def write_table(
         f"{get_column_letter(last_column)}{last_data_row}"
     )
     worksheet.auto_filter.ref = ref
+    if table_name:
+        excel_table = Table(displayName=table_name, ref=ref)
+        excel_table.tableStyleInfo = TableStyleInfo(
+            name="TableStyleMedium2",
+            showFirstColumn=False,
+            showLastColumn=False,
+            showRowStripes=False,
+            showColumnStripes=False,
+        )
+        worksheet.add_table(excel_table)
     if freeze:
         worksheet.freeze_panes = worksheet.cell(first_data_row, start_column)
     for offset, header in enumerate(headers):

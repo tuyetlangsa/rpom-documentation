@@ -264,6 +264,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         current + 1,
         ("AreaCode", "AreaName", "ServiceChargePercent", "ServiceChargeVatPercent", "SourceKind"),
         tuple((r.code, r.name, r.service_charge_percent, r.service_charge_vat_percent, r.source_kind) for r in AREA_ROWS),
+        table_name="tblPricingAreas",
     )
     _color_source_rows(worksheet, area_table, 5)
     add_decimal_validation(worksheet, f"C{area_table.first_data_row}:D{area_table.last_data_row}", 0, 100, "Nhập phần trăm từ 0 đến 100.")
@@ -277,6 +278,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         ("ItemCode", "ItemName", "VatPercent", "IsSetMenu", "SourceKind"),
         tuple((r.code, r.name, r.vat_percent, r.is_set_menu, r.source_kind) for r in ITEM_ROWS),
         freeze=False,
+        table_name="tblPricingItems",
     )
     _color_source_rows(worksheet, item_table, 5)
     add_decimal_validation(worksheet, f"C{item_table.first_data_row}:C{item_table.last_data_row}", 0, 100, "Nhập VAT từ 0 đến 100.")
@@ -290,6 +292,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         ("Code", "Name", "BeginDate", "EndDate", "IsActive", "SourceKind"),
         tuple((r.code, r.name, r.begin_date, r.end_date, r.is_active, r.source_kind) for r in PRICE_TABLE_ROWS),
         freeze=False,
+        table_name="tblPriceTables",
     )
     _color_source_rows(worksheet, price_table, 6)
     add_list_validation(worksheet, f"E{price_table.first_data_row}:E{price_table.last_data_row}", ("TRUE", "FALSE"), "Chọn trạng thái bảng giá.")
@@ -302,6 +305,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         ("Code", "Name", "PriceTableCode", "AreaCode", "AllAreas", "DayMask", "BeginTime", "EndTime", "CreatedAt", "SourceKind"),
         tuple((r.code, r.name, r.price_table_code, r.area_code, r.applies_to_all_areas, r.day_mask, r.begin_time, r.end_time, r.created_at, r.source_kind) for r in VARIANT_ROWS),
         freeze=False,
+        table_name="tblPriceVariants",
     )
     _color_source_rows(worksheet, variant_table, 10)
     add_list_validation(worksheet, f"E{variant_table.first_data_row}:E{variant_table.last_data_row}", ("TRUE", "FALSE"), "Chọn phạm vi toàn khu.")
@@ -315,6 +319,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         ("VariantCode", "ItemCode", "RawPrice", "IsVatIncluded", "SourceKind"),
         tuple((r.variant_code, r.item_code, r.raw_price, r.is_vat_included, r.source_kind) for r in PRICE_ENTRY_ROWS),
         freeze=False,
+        table_name="tblPriceEntries",
     )
     _color_source_rows(worksheet, entry_table, 5)
     add_decimal_validation(worksheet, f"C{entry_table.first_data_row}:C{entry_table.last_data_row}", 0, 1000000000, "Nhập giá VND không âm.")
@@ -329,6 +334,7 @@ def build_master_data_sheet(workbook, worksheet) -> None:
         ("SetMenuCode", "SetMenuName", "ChoiceCategory", "ChoiceItemCode", "ChoiceItemName", "ExtraPrice", "MinSelect", "MaxSelect", "SourceKind"),
         tuple((r.set_menu_code, r.set_menu_name, r.category_name, r.choice_item_code, r.choice_item_name, r.extra_price, r.min_select, r.max_select, r.source_kind) for r in SET_MENU_CHOICE_ROWS),
         freeze=False,
+        table_name="tblSetMenuChoices",
     )
     _color_source_rows(worksheet, choice_table, 9)
     add_decimal_validation(worksheet, f"F{choice_table.first_data_row}:F{choice_table.last_data_row}", 0, 1000000000, "Nhập giá cộng thêm VND.")

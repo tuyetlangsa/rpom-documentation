@@ -141,6 +141,20 @@ class ReferenceSheetTests(unittest.TestCase):
             self.assertIn(area, values)
         self.assertIn("Set cơm trưa văn phòng", values)
 
+    def test_master_sheet_has_one_filterable_excel_table_per_normalized_section(self):
+        worksheet = self.workbook["04_MASTER_DATA"]
+        self.assertEqual(
+            set(worksheet.tables),
+            {
+                "tblPricingAreas",
+                "tblPricingItems",
+                "tblPriceTables",
+                "tblPriceVariants",
+                "tblPriceEntries",
+                "tblSetMenuChoices",
+            },
+        )
+
     def test_formula_reference_defines_every_catalog_formula(self):
         worksheet = self.workbook["10_FORMULA_REFERENCE"]
         values = _flatten_values(worksheet)
