@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-16
 
-**Status:** Approved design, pending implementation plan
+**Status:** Implemented; automated verification complete; Microsoft Excel for Windows smoke check pending
 
 **Deliverable:** `artifacts/RPOM_Pricing_Engine_Offline_Verification.xlsx`
 
@@ -488,3 +488,28 @@ The development machine has no Excel or LibreOffice calculation engine. Therefor
 - Blank Actual values show NOT CHECKED.
 - Numeric agreement within the row tolerance shows PASS; disagreement shows FAIL with the difference.
 - No SQL export, credential, macro, API call, or external data connection is present.
+
+## 13. Implementation Evidence and Windows Handoff
+
+Implemented files:
+
+- Generator: `scripts/generate_pricing_verification_workbook.py`.
+- Generator package: `scripts/pricing_workbook/`.
+- Automated verification: `verify/test_pricing_workbook_calculator.py`, `verify/test_pricing_workbook_catalog.py`, and `verify/test_pricing_workbook_structure.py`.
+- Deliverable: `artifacts/RPOM_Pricing_Engine_Offline_Verification.xlsx`.
+
+Automated acceptance evidence on 2026-08-16:
+
+- 49 tests passed.
+- Exactly 11 worksheets in the approved order.
+- 628 Excel formulas.
+- All 14 named rounding inputs.
+- 50 explicit verification cases covering every required behavior tag.
+- 16 independent `Decimal` oracle assertions.
+- 28 data-validation definitions.
+- Six independently filterable Excel Tables in `04_MASTER_DATA`.
+- Deterministic workbook structure across two independent generations.
+- Zero macro, connection, external-link, or external-workbook relationship.
+- XLSX ZIP integrity check passed.
+
+The development host does not have Microsoft Excel or LibreOffice, so automated verification cannot populate formula caches or reproduce the final Windows rendering engine. On the presentation computer, open the workbook once in Microsoft Excel for Windows, allow automatic full recalculation to finish, then save the file once. Confirm that Excel displays no repair dialog; this is the remaining manual smoke check.
