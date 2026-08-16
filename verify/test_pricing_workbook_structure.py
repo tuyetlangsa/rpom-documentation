@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from scripts.pricing_workbook.catalog import SHEET_NAMES
 from scripts.pricing_workbook.calculation_sheets import (
@@ -19,6 +22,8 @@ from scripts.pricing_workbook.reference_sheets import (
 )
 from scripts.pricing_workbook.styles import Palette, add_list_validation, write_table
 from scripts.pricing_workbook.test_matrix_sheet import build_test_matrix_sheet
+from scripts.pricing_workbook.verify import verify_workbook
+from scripts.pricing_workbook.workbook import save_workbook
 
 
 class StyleHelpersTests(unittest.TestCase):
@@ -376,6 +381,79 @@ class TestMatrixTests(unittest.TestCase):
         self.assertEqual(expected_by_case["TC-037"], "='07_LINE_CALCULATOR'!X12")
         self.assertEqual(expected_by_case["TC-040"], "='08_TICKET_ROLLUP'!I7")
         self.assertEqual(expected_by_case["TC-047"], "='08_TICKET_ROLLUP'!S15")
+
+
+class WorkbookArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_directory = TemporaryDirectory()
+        self.addCleanup(self.temp_directory.cleanup)
+        self.path = Path(self.temp_directory.name) / "pricing.xlsx"
+        save_workbook(self.path)
+        self.workbook = load_workbook(self.path, data_only=False)
+
+    def test_artifact_has_exact_sheet_order_and_recalculation_flags(self):
+        self.assertEqual(tuple(self.workbook.sheetnames), SHEET_NAMES)
+        self.assertEqual(self.workbook.calculation.calcMode, "auto")
+        self.assertTrue(self.workbook.calculation.fullCalcOnLoad)
+        self.assertTrue(self.workbook.calculation.forceFullCalc)
+
+    def test_artifact_contains_no_external_links_connections_or_macros(self):
+        self.assertFalse(self.workbook._external_links)
+        with ZipFile(self.path) as archive:
+            names = set(archive.namelist())
+        self.assertFalse(any(name.startswith("xl/externalLinks/") for name in names))
+        self.assertNotIn("xl/connections.xml", names)
+        self.assertNotIn("xl/vbaProject.bin", names)
+
+    def test_artifact_has_formulas_internal_navigation_and_formula_id_coverage(self):
+        formulas = [
+            cell.value
+            for worksheet in self.workbook.worksheets
+            for row in worksheet.iter_rows()
+            for cell in row
+            if isinstance(cell.value, str) and cell.value.startswith("=")
+        ]
+        self.assertGreater(len(formulas), 100)
+        for worksheet in self.workbook.worksheets:
+            self.assertEqual(worksheet["A3"].hyperlink.target, "#'00_HUONG_DAN'!A1")
+        matrix_ids = {
+            self.workbook["09_TEST_MATRIX"].cell(row, 10).value
+            for row in range(6, self.workbook["09_TEST_MATRIX"].max_row + 1)
+        }
+        reference_ids = {
+            self.workbook["10_FORMULA_REFERENCE"].cell(row, 1).value
+            for row in range(6, self.workbook["10_FORMULA_REFERENCE"].max_row + 1)
+        }
+        self.assertTrue(matrix_ids <= reference_ids)
+
+    def test_artifact_has_required_validation_and_conditional_formatting(self):
+        required_validation_sheets = (
+            "02_CONFIG_VALUE",
+            "03_ROUNDING_CONFIG",
+            "04_MASTER_DATA",
+            "05_PRICE_RESOLUTION",
+            "06_DISCOUNT_POLICY",
+            "07_LINE_CALCULATOR",
+            "08_TICKET_ROLLUP",
+            "09_TEST_MATRIX",
+        )
+        for sheet_name in required_validation_sheets:
+            count = len(
+                self.workbook[sheet_name].data_validations.dataValidation
+            )
+            self.assertGreater(count, 0, sheet_name)
+        self.assertGreater(
+            len(list(self.workbook["09_TEST_MATRIX"].conditional_formatting)), 0
+        )
+
+    def test_verifier_reports_structural_and_independent_oracle_evidence(self):
+        report = verify_workbook(self.path)
+        self.assertEqual(report.sheet_count, 11)
+        self.assertEqual(report.rounding_key_count, 14)
+        self.assertEqual(report.test_case_count, 50)
+        self.assertGreater(report.formula_count, 100)
+        self.assertEqual(report.external_relationship_count, 0)
+        self.assertGreaterEqual(report.oracle_assertion_count, 12)
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,8 @@ from .calculator import (
     rollup_ticket,
     round_away,
 )
+from .verify import VerificationReport, verify_workbook
+from .workbook import build_workbook, save_workbook
 
 __all__ = [
     "DEFAULT_ROUNDING",
@@ -28,4 +30,8 @@ __all__ = [
     "normalize_menu_price",
     "rollup_ticket",
     "round_away",
+    "VerificationReport",
+    "verify_workbook",
+    "build_workbook",
+    "save_workbook",
 ]
