@@ -3,6 +3,7 @@ import unittest
 from scripts.pricing_workbook.catalog import (
     AREA_ROWS,
     CONFIG_ROWS,
+    DISCOUNT_POLICY_ROWS,
     FORMULA_ROWS,
     ITEM_ROWS,
     REQUIRED_BEHAVIOR_TAGS,
@@ -82,6 +83,12 @@ class CatalogContractTests(unittest.TestCase):
         self.assertEqual(
             usage["transfer.use_target_area_service_charge"], "RUNTIME_INPUT"
         )
+
+    def test_discount_day_scope_uses_backend_csv_day_numbers(self):
+        manual_policy = next(
+            row for row in DISCOUNT_POLICY_ROWS if row.policy_code == "UUDAI_VIP5"
+        )
+        self.assertEqual(manual_policy.days_of_week, "1,2,3,4,5")
 
 
 class CatalogCoverageTests(unittest.TestCase):

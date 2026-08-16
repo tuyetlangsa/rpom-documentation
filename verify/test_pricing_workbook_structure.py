@@ -3,6 +3,10 @@ import unittest
 from openpyxl import Workbook
 
 from scripts.pricing_workbook.catalog import SHEET_NAMES
+from scripts.pricing_workbook.calculation_sheets import (
+    build_discount_policy_sheet,
+    build_price_resolution_sheet,
+)
 from scripts.pricing_workbook.reference_sheets import (
     build_config_sheet,
     build_engine_sheet,
@@ -148,6 +152,80 @@ class ReferenceSheetTests(unittest.TestCase):
         ):
             worksheet = self.workbook[name]
             self.assertEqual(worksheet["A3"].hyperlink.target, "#'00_HUONG_DAN'!A1")
+
+
+def _formulas(worksheet):
+    return [
+        cell.value
+        for row in worksheet.iter_rows()
+        for cell in row
+        if isinstance(cell.value, str) and cell.value.startswith("=")
+    ]
+
+
+class CalculationSheetTests(unittest.TestCase):
+    def setUp(self):
+        self.workbook = _new_approved_workbook()
+        build_rounding_sheet(self.workbook, self.workbook["03_ROUNDING_CONFIG"])
+        build_price_resolution_sheet(
+            self.workbook, self.workbook["05_PRICE_RESOLUTION"]
+        )
+        build_discount_policy_sheet(
+            self.workbook, self.workbook["06_DISCOUNT_POLICY"]
+        )
+
+    def test_price_resolution_exposes_real_variants_and_intermediate_matches(self):
+        worksheet = self.workbook["05_PRICE_RESOLUTION"]
+        values = _flatten_values(worksheet)
+        for variant in (
+            "PV-NIEM-YET",
+            "PV-VIP-UUDAI",
+            "PV-GIO-TRUA",
+            "PV-CUOI-TUAN",
+            "PV-CUOI-TUAN-MOI",
+        ):
+            self.assertIn(variant, values)
+        for helper in (
+            "DateMatch",
+            "TimeMatch",
+            "DayMatch",
+            "AreaMatch",
+            "Specificity",
+            "CreatedRank",
+            "IsWinner",
+            "ResolutionStatus",
+        ):
+            self.assertIn(helper, values)
+
+    def test_price_resolution_formulas_cover_boundaries_ranking_and_vat(self):
+        formulas = "\n".join(_formulas(self.workbook["05_PRICE_RESOLUTION"]))
+        self.assertIn("WEEKDAY", formulas)
+        self.assertIn("COUNTIFS", formulas)
+        self.assertIn("<", formulas)
+        self.assertIn("I_ROUNDPRICEDETAIL", formulas)
+        self.assertIn("I_ROUNDMENUDISPLAY", formulas)
+        self.assertIn("MISSING PRICE ENTRY", formulas)
+
+    def test_discount_sheet_has_all_supported_condition_apply_combinations(self):
+        worksheet = self.workbook["06_DISCOUNT_POLICY"]
+        values = _flatten_values(worksheet)
+        for value in (
+            "TICKET_THRESHOLD",
+            "QUANTITY_ITEM",
+            "PERCENT",
+            "FIXED",
+            "GIAM10",
+            "GIAM100",
+            "UUDAI_VIP5",
+        ):
+            self.assertIn(value, values)
+
+    def test_discount_formulas_cap_fixed_percent_and_choose_highest_numeric_value(self):
+        formulas = "\n".join(_formulas(self.workbook["06_DISCOUNT_POLICY"]))
+        self.assertIn("MIN(100", formulas)
+        self.assertIn("MAXIFS", formulas)
+        self.assertIn("DaysOfWeek", _flatten_values(self.workbook["06_DISCOUNT_POLICY"]))
+        self.assertIn("AreaMatch", _flatten_values(self.workbook["06_DISCOUNT_POLICY"]))
 
 
 if __name__ == "__main__":

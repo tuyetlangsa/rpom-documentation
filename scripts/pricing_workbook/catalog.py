@@ -129,7 +129,7 @@ class DiscountPolicyRow:
     item_code: str | None
     minimum_quantity: Decimal | None
     area_code: str | None
-    day_mask: int | None
+    days_of_week: str | None
     display_order: int
     source_kind: str
 
@@ -336,7 +336,7 @@ DISCOUNT_POLICY_ROWS = (
     DiscountPolicyRow("GIAM10", "Giảm giá theo giá trị hóa đơn", True, "GIAM10-200", "TICKET_THRESHOLD", "PERCENT", Decimal("10"), Decimal("200000"), None, None, None, None, 1, "PRESENTATION_SEED"),
     DiscountPolicyRow("GIAM10", "Giảm giá theo giá trị hóa đơn", True, "GIAM10-500", "TICKET_THRESHOLD", "PERCENT", Decimal("15"), Decimal("500000"), None, None, None, None, 2, "PRESENTATION_SEED"),
     DiscountPolicyRow("GIAM100", "Giảm 100.000đ cho hóa đơn từ 1 triệu", True, "GIAM100-1000", "TICKET_THRESHOLD", "FIXED", Decimal("100000"), Decimal("1000000"), None, None, None, None, 1, "PRESENTATION_SEED"),
-    DiscountPolicyRow("UUDAI_VIP5", "Ưu đãi 50.000đ cho set cơm VIP", False, "VIP5-SET-2", "QUANTITY_ITEM", "FIXED", Decimal("50000"), None, "CB_TRUA_VAN_PHONG", Decimal("2"), "AREA-VIP", 31, 1, "LIVE_FLOW_INPUT"),
+    DiscountPolicyRow("UUDAI_VIP5", "Ưu đãi 50.000đ cho set cơm VIP", False, "VIP5-SET-2", "QUANTITY_ITEM", "FIXED", Decimal("50000"), None, "CB_TRUA_VAN_PHONG", Decimal("2"), "AREA-VIP", "1,2,3,4,5", 1, "LIVE_FLOW_INPUT"),
     DiscountPolicyRow("MATH-QTY-PCT", "Ưu đãi 20% khi mua ba phần phở", False, "MATH-QTY-PCT-3", "QUANTITY_ITEM", "PERCENT", Decimal("20"), None, "MC_PHO_057", Decimal("3"), None, None, 1, "MATHEMATICAL_TEST"),
 )
 
