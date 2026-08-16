@@ -1,7 +1,9 @@
 # RPOM Pricing Engine Offline Verification Workbook Design
 
-**Date:** 2026-08-16  
-**Status:** Approved design, pending implementation plan  
+**Date:** 2026-08-16
+
+**Status:** Approved design, pending implementation plan
+
 **Deliverable:** `artifacts/RPOM_Pricing_Engine_Offline_Verification.xlsx`
 
 ## 1. Goal
