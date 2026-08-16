@@ -5,7 +5,9 @@ from openpyxl import Workbook
 from scripts.pricing_workbook.catalog import SHEET_NAMES
 from scripts.pricing_workbook.calculation_sheets import (
     build_discount_policy_sheet,
+    build_line_calculator_sheet,
     build_price_resolution_sheet,
+    build_ticket_rollup_sheet,
 )
 from scripts.pricing_workbook.reference_sheets import (
     build_config_sheet,
@@ -226,6 +228,92 @@ class CalculationSheetTests(unittest.TestCase):
         self.assertIn("MAXIFS", formulas)
         self.assertIn("DaysOfWeek", _flatten_values(self.workbook["06_DISCOUNT_POLICY"]))
         self.assertIn("AreaMatch", _flatten_values(self.workbook["06_DISCOUNT_POLICY"]))
+
+
+class LineAndRollupTests(unittest.TestCase):
+    def setUp(self):
+        self.workbook = _new_approved_workbook()
+        build_rounding_sheet(self.workbook, self.workbook["03_ROUNDING_CONFIG"])
+        build_config_sheet(self.workbook, self.workbook["02_CONFIG_VALUE"])
+        build_line_calculator_sheet(
+            self.workbook, self.workbook["07_LINE_CALCULATOR"]
+        )
+        build_ticket_rollup_sheet(
+            self.workbook, self.workbook["08_TICKET_ROLLUP"]
+        )
+
+    def test_line_sheet_keeps_all_backend_intermediate_values_visible(self):
+        values = _flatten_values(self.workbook["07_LINE_CALCULATOR"])
+        for header in (
+            "LineSubtotal",
+            "LineDiscountRaw",
+            "TicketDiscountRaw",
+            "LineDiscountAmount",
+            "TicketDiscountAmount",
+            "TotalDiscountAmount",
+            "ServiceChargeAmount",
+            "VatItemAmount",
+            "VatScAmount",
+            "VatAmount",
+            "LineTotal",
+        ):
+            self.assertIn(header, values)
+
+    def test_line_formulas_follow_backend_order_and_all_rounding_keys(self):
+        formulas = "\n".join(_formulas(self.workbook["07_LINE_CALCULATOR"]))
+        for fragment in (
+            "I_ROUNDLINESUBTOTAL",
+            "ABS(",
+            ">=ABS(",
+            "I_ROUNDLINEDISCOUNT",
+            "I_ROUNDLINESC",
+            "I_ROUNDLINEVATITEM",
+            "I_ROUNDLINEVATSC",
+            "I_ROUNDLINETOTAL",
+        ):
+            self.assertIn(fragment, formulas)
+
+    def test_line_sheet_contains_refund_mixed_vat_cancelled_and_zero_cases(self):
+        values = _flatten_values(self.workbook["07_LINE_CALCULATOR"])
+        for value in (
+            "REFUND-DONE",
+            "MIXED-VAT-8",
+            "MIXED-VAT-10",
+            "CANCELLED",
+            "ZERO-QUANTITY",
+            "ROUNDING-NEGATIVE-1",
+            "ROUNDING-NEGATIVE-2",
+        ):
+            self.assertIn(value, values)
+
+    def test_ticket_rollup_excludes_cancelled_zero_and_uses_all_ticket_rounding_keys(self):
+        formulas = "\n".join(_formulas(self.workbook["08_TICKET_ROLLUP"]))
+        for fragment in (
+            "<>CANCELLED",
+            "<>0",
+            "I_ROUNDTICKETSUBTOTAL",
+            "I_ROUNDTICKETDISCOUNT",
+            "I_ROUNDTICKETSC",
+            "I_ROUNDTICKETVAT",
+            "I_ROUNDTICKETTOTAL",
+            "I_ROUNDTICKETADJUST",
+        ):
+            self.assertIn(fragment, formulas)
+
+    def test_transfer_and_payment_formulas_match_runtime_rules(self):
+        formulas = "\n".join(_formulas(self.workbook["08_TICKET_ROLLUP"]))
+        self.assertIn("MAX(0", formulas)
+        self.assertIn("-P", formulas)
+        values = _flatten_values(self.workbook["08_TICKET_ROLLUP"])
+        for value in (
+            "TRANSFER-TARGET-AREA-SC",
+            "TRANSFER-RETAIN-TICKET-SC",
+            "UNDERPAYMENT",
+            "EXACT-PAYMENT",
+            "OVERPAYMENT",
+            "HANDED-BACK-CASH",
+        ):
+            self.assertIn(value, values)
 
 
 if __name__ == "__main__":

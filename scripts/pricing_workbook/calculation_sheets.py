@@ -227,3 +227,146 @@ def build_discount_policy_sheet(workbook, worksheet) -> None:
     format_vnd_columns(worksheet, (7, 8, 15, 16, 27), table.first_data_row, table.last_data_row)
     set_percentage_columns(worksheet, (25, 26), table.first_data_row, table.last_data_row)
     worksheet.freeze_panes = "A6"
+
+
+def build_line_calculator_sheet(workbook, worksheet) -> None:
+    _setup(
+        worksheet,
+        "LINE CALCULATOR",
+        "Mỗi dòng giữ nguyên snapshot pricing và toàn bộ intermediate value theo đúng thứ tự PricingCalculator.Compute.",
+        24,
+    )
+    headers = (
+        "LineCaseId", "TicketCode", "ItemCode", "ItemName", "Status", "Quantity",
+        "UnitPrice", "ChoicePricePerUnit", "LineDiscountPercent",
+        "TicketDiscountPercent", "ServiceChargePercent", "VatPercent",
+        "ServiceChargeVatPercent", "LineSubtotal", "LineDiscountRaw",
+        "TicketDiscountRaw", "LineDiscountAmount", "TicketDiscountAmount",
+        "TotalDiscountAmount", "ServiceChargeAmount", "VatItemAmount",
+        "VatScAmount", "VatAmount", "LineTotal",
+    )
+    inputs = (
+        ("SALE-VIP", "TKT-SALE-VIP", "CB_TRUA_VAN_PHONG", "Set cơm trưa văn phòng", "DONE", "2", "100000", "10000", "10", "5", "5", "8", "8"),
+        ("MIXED-VAT-8", "TKT-MIXED", "MC_PHO_057", "Phở bò tái", "DONE", "1", "79000", "0", "0", "0", "0", "8", "0"),
+        ("MIXED-VAT-10", "TKT-MIXED", "DOUONG_NGOT_141", "Coca-Cola lon", "DONE", "1", "20000", "0", "0", "0", "0", "10", "0"),
+        ("VALID-LINE", "TKT-EXCLUSION", "MC_PHO_057", "Phở bò tái", "DONE", "1", "100000", "0", "10", "0", "5", "8", "8"),
+        ("CANCELLED-LINE", "TKT-EXCLUSION", "KV_CHIEN_013", "Chả giò rế", "CANCELLED", "1", "999999", "0", "0", "0", "0", "0", "0"),
+        ("ZERO-QUANTITY", "TKT-EXCLUSION", "MC_COM_037", "Cơm gà xối mỡ", "DONE", "0", "500000", "0", "0", "0", "0", "0", "0"),
+        ("REFUND-DONE", "TKT-REFUND", "MC_PHO_057", "Phở bò tái", "DONE", "-1", "100000", "0", "0", "0", "0", "8", "0"),
+        ("ROUNDING-NEGATIVE-1", "TKT-ROUND", "MATH_VAT0", "Dòng âm midpoint thứ nhất", "DONE", "-1", "0.5", "0", "0", "0", "0", "0", "0"),
+        ("ROUNDING-NEGATIVE-2", "TKT-ROUND", "MATH_VAT0", "Dòng âm midpoint thứ hai", "DONE", "-1", "0.5", "0", "0", "0", "0", "0", "0"),
+        ("SET-MULTIPLE-CHOICE", "TKT-SET", "CB_TRUA_VAN_PHONG", "Set cơm trưa văn phòng", "DONE", "2", "149000", "5000", "0", "0", "0", "8", "0"),
+        ("UNDERPAYMENT-LINE", "TKT-UNDER", "MATH_VAT0", "Khoản kiểm chứng thanh toán thiếu", "DONE", "1", "100000", "0", "0", "0", "0", "0", "0"),
+        ("EXACT-PAYMENT-LINE", "TKT-EXACT", "MATH_VAT0", "Khoản kiểm chứng thanh toán đủ", "DONE", "1", "100000", "0", "0", "0", "0", "0", "0"),
+        ("OVERPAYMENT-LINE", "TKT-OVER", "MATH_VAT0", "Khoản kiểm chứng thanh toán dư", "DONE", "1", "100000", "0", "0", "0", "0", "0", "0"),
+        ("CHANGE-PAYMENT-LINE", "TKT-CHANGE", "MATH_VAT0", "Khoản kiểm chứng giao lại tiền", "DONE", "1", "100000", "0", "0", "0", "0", "0", "0"),
+        ("TRANSFER-TARGET-LINE", "TKT-TRANSFER-TARGET", "MATH_VAT0", "Khoản chuyển sang Phòng Riêng", "DONE", "1", "100000", "0", "0", "0", "10", "0", "8"),
+        ("TRANSFER-RETAIN-LINE", "TKT-TRANSFER-RETAIN", "MATH_VAT0", "Khoản giữ phí khu cũ", "DONE", "1", "100000", "0", "0", "0", "0", "0", "0"),
+    )
+    rows = []
+    for row_number, values in enumerate(inputs, start=6):
+        source = tuple(Decimal(value) if index >= 5 else value for index, value in enumerate(values))
+        subtotal = f'=ROUND(F{row_number}*(G{row_number}+H{row_number}),I_ROUNDLINESUBTOTAL)'
+        line_raw = f'=N{row_number}*I{row_number}/100'
+        ticket_raw = f'=N{row_number}*J{row_number}/100'
+        line_amount = f'=IF(ABS(O{row_number})>=ABS(P{row_number}),ROUND(O{row_number},I_ROUNDLINEDISCOUNT),0)'
+        ticket_amount = f'=IF(ABS(O{row_number})>=ABS(P{row_number}),0,ROUND(P{row_number},I_ROUNDLINEDISCOUNT))'
+        total_discount = f'=Q{row_number}+R{row_number}'
+        service_charge = f'=ROUND(N{row_number}*K{row_number}/100,I_ROUNDLINESC)'
+        vat_item = f'=ROUND((N{row_number}-S{row_number})*L{row_number}/100,I_ROUNDLINEVATITEM)'
+        vat_sc = f'=ROUND(T{row_number}*M{row_number}/100,I_ROUNDLINEVATSC)'
+        vat_amount = f'=U{row_number}+V{row_number}'
+        line_total = f'=ROUND(N{row_number}-S{row_number}+T{row_number}+W{row_number},I_ROUNDLINETOTAL)'
+        rows.append(source + (
+            subtotal, line_raw, ticket_raw, line_amount, ticket_amount,
+            total_discount, service_charge, vat_item, vat_sc, vat_amount, line_total,
+        ))
+    table = write_table(
+        worksheet,
+        5,
+        headers,
+        rows,
+        editable_columns=set(range(5, 14)),
+        calculated_columns=set(range(14, 25)),
+        reference_columns={1, 2, 3, 4},
+    )
+    add_list_validation(worksheet, f"E{table.first_data_row}:E{table.last_data_row}", ("NEW", "SENT", "COOKING", "READY", "DONE", "CANCELLED"), "Chọn trạng thái dòng món.")
+    add_decimal_validation(worksheet, f"F{table.first_data_row}:F{table.last_data_row}", -10000, 10000, "Quantity âm dùng cho refund.")
+    add_decimal_validation(worksheet, f"G{table.first_data_row}:H{table.last_data_row}", 0, 1000000000, "Giá VND không âm.")
+    add_decimal_validation(worksheet, f"I{table.first_data_row}:M{table.last_data_row}", 0, 100, "Nhập phần trăm từ 0 đến 100.")
+    format_vnd_columns(worksheet, (7, 8, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24), table.first_data_row, table.last_data_row)
+    set_percentage_columns(worksheet, (9, 10, 11, 12, 13), table.first_data_row, table.last_data_row)
+    worksheet.freeze_panes = "A6"
+
+
+def build_ticket_rollup_sheet(workbook, worksheet) -> None:
+    _setup(
+        worksheet,
+        "TICKET ROLLUP, TRANSFER & PAYMENT",
+        "Rollup bỏ CANCELLED/quantity 0; transfer chọn service charge theo config; payment chỉ dùng giao dịch thành công.",
+        20,
+    )
+    headers = (
+        "TicketCode", "Scenario", "Subtotal", "LineDiscountTotal",
+        "TicketDiscountTotal", "DiscountAmount", "ServiceChargeAmount",
+        "VatAmount", "TotalAmount", "RoundingAdjustment",
+        "UseTargetAreaServiceCharge", "OldServiceChargePercent",
+        "TargetServiceChargePercent", "EffectiveServiceChargePercent",
+        "SuccessfulPositivePayments", "SuccessfulNegativePayments",
+        "PaidAmount", "RefundAmount", "ChangeAmount", "Notes",
+    )
+    inputs = (
+        ("TKT-SALE-VIP", "SALE-END-TO-END", True, "5", "5", "225720", "0", "Dòng có line discount, SC và VAT SC."),
+        ("TKT-MIXED", "MIXED-VAT", True, "0", "0", "107320", "0", "VAT món 8% và đồ uống 10%."),
+        ("TKT-EXCLUSION", "CANCELLED-ZERO-EXCLUDED", True, "0", "0", "102600", "0", "Chỉ VALID-LINE được rollup."),
+        ("TKT-REFUND", "NEGATIVE-REFUND", True, "0", "0", "0", "0", "Dòng trả món giữ dấu âm."),
+        ("TKT-ROUND", "NON-ZERO-ROUNDING-ADJUSTMENT", True, "0", "0", "0", "0", "Hai midpoint âm tạo adjustment -1."),
+        ("TKT-SET", "SET-MENU-CHOICES", True, "0", "0", "0", "0", "Hai set gồm extra price."),
+        ("TKT-UNDER", "UNDERPAYMENT", True, "0", "0", "80000", "0", "Không phát sinh refund."),
+        ("TKT-EXACT", "EXACT-PAYMENT", True, "0", "0", "100000", "0", "Thanh toán đúng tổng."),
+        ("TKT-OVER", "OVERPAYMENT", True, "0", "0", "120000", "0", "Refund 20.000."),
+        ("TKT-CHANGE", "HANDED-BACK-CASH", True, "0", "0", "120000", "-20000", "Payment âm là tiền đã giao lại."),
+        ("TKT-TRANSFER-TARGET", "TRANSFER-TARGET-AREA-SC", True, "0", "10", "110000", "0", "TRUE dùng SC 10% Phòng Riêng."),
+        ("TKT-TRANSFER-RETAIN", "TRANSFER-RETAIN-TICKET-SC", False, "0", "10", "100000", "0", "FALSE giữ SC snapshot 0%."),
+    )
+    rows = []
+    for row_number, values in enumerate(inputs, start=6):
+        ticket_code, scenario, use_target, old_sc, target_sc, positive, negative, notes = values
+        criteria = (
+            f"'07_LINE_CALCULATOR'!$B:$B,A{row_number},"
+            f"'07_LINE_CALCULATOR'!$E:$E,\"<>CANCELLED\","
+            f"'07_LINE_CALCULATOR'!$F:$F,\"<>0\""
+        )
+        subtotal = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$N:$N,{criteria}),I_ROUNDTICKETSUBTOTAL)'
+        line_discount = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$Q:$Q,{criteria}),I_ROUNDTICKETDISCOUNT)'
+        ticket_discount = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$R:$R,{criteria}),I_ROUNDTICKETDISCOUNT)'
+        discount = f'=D{row_number}+E{row_number}'
+        service_charge = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$T:$T,{criteria}),I_ROUNDTICKETSC)'
+        vat = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$W:$W,{criteria}),I_ROUNDTICKETVAT)'
+        total = f'=ROUND(SUMIFS(\'07_LINE_CALCULATOR\'!$X:$X,{criteria}),I_ROUNDTICKETTOTAL)'
+        adjustment = f'=ROUND(I{row_number}-(C{row_number}-F{row_number}+G{row_number}+H{row_number}),I_ROUNDTICKETADJUST)'
+        effective_sc = f'=IF(K{row_number}=TRUE,M{row_number},L{row_number})'
+        paid = f'=O{row_number}+P{row_number}'
+        refund = f'=MAX(0,Q{row_number}-I{row_number})'
+        change = f'=-P{row_number}'
+        rows.append((
+            ticket_code, scenario, subtotal, line_discount, ticket_discount,
+            discount, service_charge, vat, total, adjustment, use_target,
+            Decimal(old_sc), Decimal(target_sc), effective_sc, Decimal(positive),
+            Decimal(negative), paid, refund, change, notes,
+        ))
+    table = write_table(
+        worksheet,
+        5,
+        headers,
+        rows,
+        editable_columns={11, 12, 13, 15, 16},
+        calculated_columns={3, 4, 5, 6, 7, 8, 9, 10, 14, 17, 18, 19},
+        reference_columns={1, 2, 20},
+    )
+    add_list_validation(worksheet, f"K{table.first_data_row}:K{table.last_data_row}", ("TRUE", "FALSE"), "TRUE dùng SC khu đích; FALSE giữ SC snapshot.")
+    add_decimal_validation(worksheet, f"L{table.first_data_row}:M{table.last_data_row}", 0, 100, "Nhập phần trăm service charge.")
+    add_decimal_validation(worksheet, f"O{table.first_data_row}:P{table.last_data_row}", -1000000000, 1000000000, "Tổng payment thành công; payment âm biểu diễn tiền đã giao lại.")
+    format_vnd_columns(worksheet, (3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19), table.first_data_row, table.last_data_row)
+    set_percentage_columns(worksheet, (12, 13, 14), table.first_data_row, table.last_data_row)
+    worksheet.freeze_panes = "A6"
