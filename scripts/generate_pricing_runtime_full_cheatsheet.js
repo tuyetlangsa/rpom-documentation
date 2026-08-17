@@ -1,0 +1,340 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const WIDTH = 2400;
+const PAGE_PADDING = 96;
+const CONTENT_WIDTH = WIDTH - PAGE_PADDING * 2;
+const SECTION_GAP = 42;
+const SVG_PATH = path.resolve(__dirname, '../diagrams/RPOM_Pricing_Runtime_Full_Cheatsheet.svg');
+
+const COLORS = {
+  navy: '#0B1F4D',
+  blue: '#1769E0',
+  violet: '#6D4CE8',
+  cyan: '#EAF3FF',
+  lavender: '#F2EEFF',
+  green: '#138A5B',
+  orange: '#E97922',
+  ink: '#17233D',
+  muted: '#5D6B85',
+  border: '#C9D7EC',
+  white: '#FFFFFF',
+  background: '#F5F8FD',
+  code: '#0B1736'
+};
+
+const REQUIRED_TEXT = [
+  '1. BỨC TRANH TỔNG THỂ',
+  '2. HỆ THỐNG BẢNG GIÁ',
+  '3. LOGIC GET MENU',
+  '4. LOGIC ADD CART',
+  '5. LOGIC SEND ORDER',
+  '6. LOGIC APPLY DISCOUNT',
+  '7. LOGIC TICKET RECOMPUTE',
+  '8. KHI NÀO SERVICE NÀO ĐƯỢC GỌI?',
+  '9. SÁU NGUYÊN TẮC NHỚ NHANH',
+  'MenuPriceResolver',
+  'CartItem.UnitPrice',
+  'OrderItem.UnitPrice',
+  'TicketItemSum',
+  'RefundAmount'
+];
+
+function escapeXml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
+function validateSvg(svg, requiredText = REQUIRED_TEXT) {
+  for (const text of requiredText) {
+    if (!svg.includes(escapeXml(text))) {
+      throw new Error(`Missing required text: ${text}`);
+    }
+  }
+}
+
+function wrapWords(text, maxChars) {
+  const words = String(text).trim().split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && candidate.length > maxChars) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function roundedRect(x, y, width, height, {
+  fill = COLORS.white,
+  stroke = COLORS.border,
+  strokeWidth = 3,
+  radius = 28
+} = {}) {
+  return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="${radius}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}"/>`;
+}
+
+function svgText(lines, x, y, {
+  fontSize = 34,
+  lineHeight = 48,
+  fill = COLORS.ink,
+  weight = 400,
+  family = "Arial, 'DejaVu Sans', sans-serif",
+  anchor = 'start'
+} = {}) {
+  const tspans = lines.map((line, index) =>
+    `<tspan x="${x}" dy="${index === 0 ? 0 : lineHeight}">${escapeXml(line)}</tspan>`
+  ).join('');
+  return `<text x="${x}" y="${y}" font-family="${family}" font-size="${fontSize}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${tspans}</text>`;
+}
+
+class Block {
+  constructor(width, x = 0, y = 0) {
+    this.width = width;
+    this.x = x;
+    this.y = y;
+    this.parts = [];
+  }
+
+  spacer(height = 24) {
+    this.y += height;
+  }
+
+  heading(text, { color = COLORS.blue, size = 38 } = {}) {
+    this.parts.push(svgText([text], this.x, this.y + size, {
+      fontSize: size,
+      lineHeight: size + 10,
+      fill: color,
+      weight: 700
+    }));
+    this.y += size + 24;
+  }
+
+  paragraph(text, {
+    size = 32,
+    lineHeight = 46,
+    color = COLORS.ink,
+    weight = 400,
+    maxChars,
+    gap = 18
+  } = {}) {
+    const chars = maxChars || Math.max(28, Math.floor(this.width / (size * 0.56)));
+    const lines = wrapWords(text, chars);
+    this.parts.push(svgText(lines, this.x, this.y + size, {
+      fontSize: size,
+      lineHeight,
+      fill: color,
+      weight
+    }));
+    this.y += size + Math.max(0, lines.length - 1) * lineHeight + gap;
+  }
+
+  bullets(items, options = {}) {
+    const size = options.size || 31;
+    const lineHeight = options.lineHeight || 44;
+    const color = options.color || COLORS.ink;
+    const gap = options.gap ?? 12;
+    for (const item of items) {
+      const chars = options.maxChars || Math.max(24, Math.floor((this.width - 42) / (size * 0.56)));
+      const lines = wrapWords(item, chars);
+      this.parts.push(`<circle cx="${this.x + 9}" cy="${this.y + 21}" r="6" fill="${options.bulletColor || COLORS.blue}"/>`);
+      this.parts.push(svgText(lines, this.x + 32, this.y + size, {
+        fontSize: size,
+        lineHeight,
+        fill: color,
+        weight: options.weight || 400
+      }));
+      this.y += size + Math.max(0, lines.length - 1) * lineHeight + gap;
+    }
+  }
+
+  note(text, { accent = COLORS.orange, fill = '#FFF7EF' } = {}) {
+    const inner = new Block(this.width - 68, this.x + 48, 0);
+    inner.paragraph(text, { size: 30, lineHeight: 43, weight: 600, gap: 0 });
+    const height = Math.max(78, inner.y + 34);
+    this.parts.push(roundedRect(this.x, this.y, this.width, height, { fill, stroke: accent, strokeWidth: 3, radius: 18 }));
+    this.parts.push(`<rect x="${this.x}" y="${this.y}" width="12" height="${height}" rx="6" fill="${accent}"/>`);
+    this.parts.push(`<g transform="translate(0 ${this.y + 15})">${inner.parts.join('')}</g>`);
+    this.y += height + 20;
+  }
+
+  code(lines, { title, accent = COLORS.violet } = {}) {
+    const lineHeight = 43;
+    const titleHeight = title ? 62 : 0;
+    const height = 42 + titleHeight + lines.length * lineHeight;
+    this.parts.push(roundedRect(this.x, this.y, this.width, height, {
+      fill: COLORS.code,
+      stroke: accent,
+      strokeWidth: 3,
+      radius: 20
+    }));
+    if (title) {
+      this.parts.push(svgText([title], this.x + 30, this.y + 42, {
+        fontSize: 30,
+        lineHeight: 42,
+        fill: '#9EC5FF',
+        weight: 700,
+        family: "Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+      }));
+    }
+    this.parts.push(svgText(lines, this.x + 30, this.y + 38 + titleHeight, {
+      fontSize: 28,
+      lineHeight,
+      fill: '#F4F7FF',
+      family: "Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+    }));
+    this.y += height + 22;
+  }
+
+  flow(items, { accent = COLORS.blue, columns = items.length } = {}) {
+    const gap = 24;
+    const rows = Math.ceil(items.length / columns);
+    const cellWidth = (this.width - gap * (columns - 1)) / columns;
+    const cellHeight = 132;
+    for (let row = 0; row < rows; row += 1) {
+      const rowItems = items.slice(row * columns, row * columns + columns);
+      for (let col = 0; col < rowItems.length; col += 1) {
+        const item = rowItems[col];
+        const x = this.x + col * (cellWidth + gap);
+        const y = this.y + row * (cellHeight + 26);
+        this.parts.push(roundedRect(x, y, cellWidth, cellHeight, {
+          fill: '#F8FBFF', stroke: accent, strokeWidth: 3, radius: 22
+        }));
+        const lines = wrapWords(item, Math.max(14, Math.floor(cellWidth / 20)));
+        this.parts.push(svgText(lines, x + cellWidth / 2, y + 52, {
+          fontSize: 27,
+          lineHeight: 36,
+          fill: COLORS.navy,
+          weight: 700,
+          anchor: 'middle'
+        }));
+        if (col < rowItems.length - 1) {
+          const ax = x + cellWidth + 5;
+          const ay = y + cellHeight / 2;
+          this.parts.push(`<path d="M ${ax} ${ay} H ${ax + gap - 10}" stroke="${accent}" stroke-width="7" marker-end="url(#arrowhead)"/>`);
+        }
+      }
+    }
+    this.y += rows * cellHeight + Math.max(0, rows - 1) * 26 + 22;
+  }
+
+  columns(leftRenderer, rightRenderer, { gap = 30, leftRatio = 0.5, fill = '#FAFCFF' } = {}) {
+    const leftWidth = Math.floor((this.width - gap) * leftRatio);
+    const rightWidth = this.width - gap - leftWidth;
+    const left = new Block(leftWidth - 56, this.x + 28, 0);
+    const right = new Block(rightWidth - 56, this.x + leftWidth + gap + 28, 0);
+    leftRenderer(left);
+    rightRenderer(right);
+    const height = Math.max(left.y, right.y) + 48;
+    this.parts.push(roundedRect(this.x, this.y, leftWidth, height, { fill, stroke: COLORS.border, radius: 22 }));
+    this.parts.push(roundedRect(this.x + leftWidth + gap, this.y, rightWidth, height, { fill, stroke: COLORS.border, radius: 22 }));
+    this.parts.push(`<g transform="translate(0 ${this.y + 22})">${left.parts.join('')}</g>`);
+    this.parts.push(`<g transform="translate(0 ${this.y + 22})">${right.parts.join('')}</g>`);
+    this.y += height + 22;
+  }
+
+  table(headers, rows, widths, { headerFill = COLORS.navy, size = 27 } = {}) {
+    const rowPadding = 18;
+    let y = this.y;
+    const renderRow = (cells, isHeader) => {
+      const wrapped = cells.map((cell, index) => wrapWords(cell, Math.max(10, Math.floor(widths[index] / (size * 0.56)))));
+      const lines = Math.max(...wrapped.map(value => value.length));
+      const height = Math.max(62, lines * 38 + rowPadding * 2);
+      let x = this.x;
+      cells.forEach((cell, index) => {
+        this.parts.push(`<rect x="${x}" y="${y}" width="${widths[index]}" height="${height}" fill="${isHeader ? headerFill : (rows.indexOf(cells) % 2 === 0 ? '#F8FBFF' : '#EEF4FC')}" stroke="${COLORS.border}" stroke-width="2"/>`);
+        this.parts.push(svgText(wrapped[index], x + 16, y + rowPadding + size, {
+          fontSize: size,
+          lineHeight: 38,
+          fill: isHeader ? COLORS.white : COLORS.ink,
+          weight: isHeader ? 700 : 400
+        }));
+        x += widths[index];
+      });
+      y += height;
+    };
+    renderRow(headers, true);
+    rows.forEach(row => renderRow(row, false));
+    this.y = y + 22;
+  }
+}
+
+function section(number, title, accent, renderBody) {
+  const body = new Block(CONTENT_WIDTH - 72, 36, 0);
+  renderBody(body);
+  const headerHeight = 92;
+  const height = headerHeight + body.y + 48;
+  const parts = [
+    roundedRect(0, 0, CONTENT_WIDTH, height, { fill: COLORS.white, stroke: accent, strokeWidth: 4, radius: 30 }),
+    `<path d="M 0 30 Q 0 0 30 0 H ${CONTENT_WIDTH - 30} Q ${CONTENT_WIDTH} 0 ${CONTENT_WIDTH} 30 V ${headerHeight} H 0 Z" fill="${accent}"/>`,
+    `<circle cx="58" cy="46" r="34" fill="${COLORS.white}" opacity="0.98"/>`,
+    svgText([String(number)], 58, 58, { fontSize: 34, fill: accent, weight: 800, anchor: 'middle' }),
+    svgText([`${number}. ${title}`], 112, 61, { fontSize: 40, fill: COLORS.white, weight: 800 }),
+    `<g transform="translate(0 ${headerHeight + 28})">${body.parts.join('')}</g>`
+  ];
+  return { svg: parts.join(''), height };
+}
+
+function renderOverview() {
+  return section(1, 'BỨC TRANH TỔNG THỂ', COLORS.blue, block => {
+    block.paragraph('Hai lớp chạy song song: một lớp đọc cấu hình để hiển thị/chụp giá và một lớp dùng snapshot giao dịch để tính tiền chính thức.', {
+      size: 32, color: COLORS.muted, weight: 600
+    });
+    block.flow([
+      'CẤU HÌNH ERP\nPriceTable → Variant → Entry',
+      'GET MENU\nResolver → Base + Display',
+      'ADD CART\nResolve lại → CartItem',
+      'SEND ORDER\nCartItem → OrderItem',
+      'AUTO DISCOUNT\nGắn DiscountPolicyId',
+      'RECOMPUTE\nOrderItem → Ticket totals'
+    ].map(item => item.replaceAll('\n', ' · ')), { columns: 3 });
+    block.code([
+      'Giá cấu hình → BasePrice → CartItem.UnitPrice',
+      '              → OrderItem.UnitPrice → TicketItemSum → Ticket'
+    ], { title: 'DÒNG SNAPSHOT GIÁ', accent: COLORS.blue });
+    block.note('Điểm nhớ: sau khi đã thành OrderItem, hệ thống không quay lại PriceTable/PriceVariant/PriceEntry để lấy giá mới.', {
+      accent: COLORS.orange
+    });
+  });
+}
+
+function renderCheatsheet() {
+  const body = [];
+  let y = 0;
+  const overview = renderOverview();
+  body.push(`<g transform="translate(${PAGE_PADDING} ${y})">${overview.svg}</g>`);
+  y += overview.height + SECTION_GAP;
+
+  const headerHeight = 330;
+  const totalHeight = headerHeight + y + PAGE_PADDING;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${totalHeight}" viewBox="0 0 ${WIDTH} ${totalHeight}">
+  <defs>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#0B1F4D" flood-opacity="0.10"/></filter>
+    <marker id="arrowhead" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M 0 0 L 12 6 L 0 12 Z" fill="${COLORS.blue}"/></marker>
+  </defs>
+  <rect width="${WIDTH}" height="${totalHeight}" fill="${COLORS.background}"/>
+  <rect x="0" y="0" width="${WIDTH}" height="24" fill="${COLORS.blue}"/>
+  ${svgText(['PRICING & TÍNH TIỀN — FULL CHEATSHEET'], WIDTH / 2, 128, { fontSize: 70, fill: COLORS.navy, weight: 800, anchor: 'middle' })}
+  ${svgText(['Thứ tự xử lý thực tế trong backend RPOM'], WIDTH / 2, 192, { fontSize: 34, fill: COLORS.muted, weight: 600, anchor: 'middle' })}
+  ${svgText(['BẢNG GIÁ → GET MENU → ADD CART → SEND ORDER → DISCOUNT → TICKET RECOMPUTE'], WIDTH / 2, 254, { fontSize: 29, fill: COLORS.violet, weight: 700, anchor: 'middle' })}
+  <g transform="translate(0 ${headerHeight})">${body.join('')}</g>
+</svg>`;
+}
+
+const svg = renderCheatsheet();
+validateSvg(svg, ['1. BỨC TRANH TỔNG THỂ', 'PriceTable', 'CartItem.UnitPrice', 'OrderItem.UnitPrice', 'TicketItemSum']);
+fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true });
+fs.writeFileSync(SVG_PATH, svg, 'utf8');
+console.log(`Generated ${SVG_PATH}`);
