@@ -2,12 +2,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const sharp = require(path.resolve(__dirname, '../../NextERP/node_modules/sharp'));
 
 const WIDTH = 2400;
 const PAGE_PADDING = 96;
 const CONTENT_WIDTH = WIDTH - PAGE_PADDING * 2;
 const SECTION_GAP = 42;
 const SVG_PATH = path.resolve(__dirname, '../diagrams/RPOM_Pricing_Runtime_Full_Cheatsheet.svg');
+const PNG_PATH = path.resolve(__dirname, '../diagrams/RPOM_Pricing_Runtime_Full_Cheatsheet.png');
 
 const COLORS = {
   navy: '#0B1F4D',
@@ -39,7 +41,13 @@ const REQUIRED_TEXT = [
   'CartItem.UnitPrice',
   'OrderItem.UnitPrice',
   'TicketItemSum',
-  'RefundAmount'
+  'RefundAmount',
+  'BeginTime ≤ now < EndTime.',
+  'ChoicePricePerUnit = Σ ExtraPrice × ModifierQuantity.',
+  'LineTotal = LineSubtotal - TotalDiscountAmount + ServiceChargeAmount + VatAmount',
+  'TicketRecomputeService lần hai',
+  'GetMenu chỉ hiển thị giá, không snapshot.',
+  'TicketRecompute không tìm lại bảng giá'
 ];
 
 function escapeXml(value) {
@@ -805,8 +813,27 @@ function renderCheatsheet() {
 </svg>`;
 }
 
-const svg = renderCheatsheet();
-validateSvg(svg);
-fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true });
-fs.writeFileSync(SVG_PATH, svg, 'utf8');
-console.log(`Generated ${SVG_PATH}`);
+async function main() {
+  const svg = renderCheatsheet();
+  validateSvg(svg);
+  fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true });
+  fs.writeFileSync(SVG_PATH, svg, 'utf8');
+
+  await sharp(Buffer.from(svg), { limitInputPixels: false })
+    .flatten({ background: COLORS.background })
+    .png({ compressionLevel: 9, adaptiveFiltering: true })
+    .toFile(PNG_PATH);
+
+  const metadata = await sharp(PNG_PATH, { limitInputPixels: false }).metadata();
+  if (metadata.width !== WIDTH || !metadata.height || metadata.height < 8000) {
+    throw new Error(`Unexpected PNG size: ${metadata.width}x${metadata.height}`);
+  }
+
+  console.log(`Generated ${SVG_PATH}`);
+  console.log(`Generated ${PNG_PATH} (${metadata.width}x${metadata.height})`);
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
