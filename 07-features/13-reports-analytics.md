@@ -51,7 +51,7 @@ PostgreSQL (Rpom-backend)
 
 ## 2. Shared ReportFilter
 
-- **File**: `Rpom.Application/Reports/ReportFilter.cs` (lines 1-13)
+- **File**: `Rpom.Application/Reports/ReportFilter.cs`
 - Scope: shared **input** parameter record for all report queries. Sharing is explicitly permitted per CLAUDE.md section 2:
   > "Only input params — not a response DTO, so sharing is fine."
 
@@ -65,9 +65,18 @@ public sealed record ReportFilter(
     int? CategoryId);
 ```
 
-**Default date range**: each handler provides its own fallback:
-- Revenue/Detail/Item/Category etc: `From ?? now.Date.AddDays(-30)`, `To ?? now.Date.AddDays(1).AddTicks(-1)`
-- Shift Report: `From ?? now.Date.AddDays(-7)` (shorter default — shifts are high-volume)
+**Date-range semantics**: both bounds are **dates, not instants** — the API contract is `yyyy-MM-dd`, so `toDate=2026-08-15` means the whole of 15 August. Handlers never read `FromDate` / `ToDate` directly; they call the two resolvers on the record (`ReportFilter.cs:17-38`), which are the single place date boundaries are decided:
+
+| Resolver | Returns |
+|---|---|
+| `ResolveFrom(utcNow, defaultDaysBack = 30)` | Inclusive lower bound — `00:00:00` UTC of `FromDate` |
+| `ResolveTo(utcNow)` | Inclusive upper bound — last tick of `ToDate`'s day |
+
+Both stamp `DateTimeKind.Utc`, because Npgsql rejects an `Unspecified` DateTime when writing a `timestamptz` parameter — a bare `?toDate=2026-08-15` used to return HTTP 500 for that reason.
+
+`ResolveTo` exists because taking a supplied `ToDate` at face value made it `00:00:00` — the moment the day *begins* — which dropped that whole day. A single-day range returned nothing at all, and a multi-day range silently lost its last day. The bug reached every caller that passes a bare date, including the seven AI assistant tools in `AgentService.cs` (`getSalesByPeriod`, `getTopSellers`, `compareSalesPeriods`, `analyzeItemPerformance`, `getIngredientConsumption`, `getCashVariance`).
+
+**Default date range**: only Shift Report differs — `ResolveFrom(now, defaultDaysBack: 7)`, a shorter window because shifts are high-volume. Every other handler uses the 30-day default.
 
 ### 2.1 Filter dropdown data (lookups)
 
@@ -386,6 +395,9 @@ public sealed record Query(ReportFilter Filter) : IQuery<IReadOnlyList<Response>
 2. `.Include(d => d.Counter)` + `.Include(d => d.Shift)` for names
 3. For each session, query `TicketInvoices` where `CounterId = session.CounterId` AND `ClosedAt BETWEEN session.OpenedAt AND session.ClosedAt`
 4. Resolve payments for those tickets, split by `PaymentMethod.Code` ("CASH" vs "QR")
+5. Use the shared `CashDrawerFinancialCalculator` to recompute expected cash from those closed-ticket
+   CASH payments plus active session receives minus active session payments. The report does not trust
+   the stored `ExpectedClosingCash` or `Variance`, so legacy sessions are displayed with the current formula.
 
 **Default date range**: last 7 days (not 30 like other reports) — line 37: `db.Date.AddDays(-7)`.
 
@@ -409,7 +421,7 @@ public sealed record Response(
     decimal QrRevenue);
 ```
 
-**Key concept**: `Variance = ActualClosingCash - ExpectedClosingCash`. Expected is computed at close time as `OpeningCash + SUM(cash payments) - SUM(change)`. Positive variance = more cash in drawer than expected.
+**Key concept**: `ExpectedClosingCash = OpeningCash + CASH from invoices closed within the session + ActiveReceives - ActivePayments`; QR and payments on tickets that remain OPEN are excluded. `Variance = ActualClosingCash - recomputed ExpectedClosingCash`. `CloseCashDrawer`, `GetCashDrawerSummary`, and `ShiftReport` all call the same calculator, preventing the pre-close summary and saved close result from using different recognition rules. Positive variance = more counted cash than expected.
 
 ---
 

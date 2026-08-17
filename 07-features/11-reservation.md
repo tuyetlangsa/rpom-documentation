@@ -226,6 +226,47 @@ Source: `ReservationWindow.cs` lines 9-32.
 
 Source: `ConfigCodes.cs` lines 18-24.
 
+### Scheduler time gating (Operations FE)
+
+The reservation scheduler refuses to offer what `CreateReservation` would reject. Design:
+`docs/superpowers/specs/2026-08-16-reservation-time-gating-design.md`.
+
+**The scheduler has no shift picker.** A reservation stores only `TargetTime` — there is no
+`ShiftId` on the entity or the table — so the shift was never business data, only a way to reach a
+list of marks. Asking per shift also forced the client to decide which calendar day a mark fell on,
+which an overnight shift makes ambiguous: `01:00` of the Ca Đêm that *starts* on the 16th is the
+17th. The screen guessed, and labelled Ca Đêm "đã kết thúc" at 16:00 on a day it had not yet begun.
+
+| Control | Rule |
+|---|---|
+| Date | Today or later. `min` on the input **and** a guard in `handleDateChange`, because typing into a date field bypasses `min` in some browsers. |
+| Time | `GET api/cashier/reservation-slots?date=` returns every mark bookable on that date. A mark is selectable when `slotInstant >= now + min_advance_minutes`; blocked ones stay visible, greyed, with the reason. `min_advance = 0` disables the rule, mirroring `CreateReservation`. |
+
+`GetReservationSlotsForDate` pools marks from every active shift, resolves each to a real instant,
+and keeps those landing on the requested date — so an overnight shift contributes its tail
+(`00:00–05:30`) to the following day and its head (`22:00–23:30`) to its own. Shifts remain the
+source; they are not part of the answer. Marks come back sorted and de-duplicated, so two shifts
+meeting at 14:00 do not offer it twice.
+
+Because marks arrive pre-dated, `buildTargetTimeIso(date, time)` is correct without change — the
+pre-existing 23-hour error on after-midnight marks disappears without touching the write path.
+
+`GET api/cashier/reservation-settings` (`Permissions.ReservationView`) publishes `minAdvanceMinutes`
+and `serverNow`. It enforces nothing — `CreateReservation.cs:77-78` remains the single enforcement
+point. `/api/configs` is not reused because it needs `config:view` and returns every row including
+API keys. `serverNow` exists because a POS terminal with a drifting clock would gate against the
+wrong time; the client applies the offset to a locally-ticking clock. The slot gap is not published:
+the client never steps time itself.
+
+Rules live in `Operations-Management-System-FE/src/pages/ReservationPage/reservationAvailability.ts`
+(pure, unit-tested via `npm run test:reservation-availability`). `ReservationPage` builds a
+`disabledSlots` reason map and re-derives it every 30s; `ReservationSchedulerPanel` only renders it,
+bucketing marks into Rạng sáng / Sáng / Chiều / Tối so a full 48-mark day stays scannable. A
+selection that lapses is never moved — it is flagged and the create button is disabled.
+
+`GET api/lookups/shifts/{shiftId}/reservation-slots` still exists and still works; the reservation
+screen no longer calls it.
+
 ---
 
 ## 5. Use Cases (UCs)
