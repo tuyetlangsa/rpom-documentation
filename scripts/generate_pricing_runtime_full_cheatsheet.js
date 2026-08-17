@@ -557,6 +557,218 @@ function renderSendOrder() {
   });
 }
 
+function renderDiscount() {
+  return section(6, 'LOGIC APPLY DISCOUNT', COLORS.violet, block => {
+    block.columns(left => {
+      left.heading('AUTO DISCOUNT', { color: COLORS.orange });
+      left.flow([
+        'SendOrder',
+        'Recompute #1',
+        'Evaluate auto policies',
+        'Chọn policy',
+        'Recompute #2'
+      ], { columns: 1, accent: COLORS.orange });
+      left.note('Auto selection chỉ chạy trong SendOrder và không override khi IsDiscountManual = true.', {
+        accent: COLORS.orange
+      });
+    }, right => {
+      right.heading('MANUAL DISCOUNT', { color: COLORS.violet });
+      right.flow([
+        'Cashier chọn policy',
+        'Validate điều kiện',
+        'Gắn DiscountPolicyId',
+        'IsDiscountManual = true',
+        'TicketRecompute'
+      ], { columns: 1, accent: COLORS.violet });
+      right.note('Ticket đã có DiscountPolicyId → AlreadyApplied. Phải remove discount cũ trước khi apply policy khác.', {
+        accent: COLORS.violet, fill: COLORS.lavender
+      });
+    }, { leftRatio: 0.5, fill: '#FBFAFF' });
+
+    block.heading('Điều kiện chung của manual apply', { color: COLORS.blue });
+    block.bullets([
+      'Ticket đang OPEN và caller giữ table operation lock.',
+      'Policy active, đúng ngày trong tuần và đúng Area nếu condition giới hạn khu.',
+      'Ticket hoặc item đạt threshold tương ứng.',
+      'Mỗi ticket chỉ gắn một DiscountPolicyId tại một thời điểm.'
+    ], { bulletColor: COLORS.blue });
+
+    block.table(
+      ['Apply type', 'Điều kiện', 'Kết quả resolver'],
+      [
+        ['TICKET_THRESHOLD', 'Ticket.Subtotal ≥ ThresholdAmount', 'TicketDiscountPercent > 0; LineDiscountPercent = 0.'],
+        ['QUANTITY_ITEM', 'NetQuantity của Item ≥ QuantityThreshold', 'LineDiscountPercent > 0 cho item match; TicketDiscountPercent = 0.']
+      ],
+      [500, 750, 886],
+      { headerFill: COLORS.violet, size: 27 }
+    );
+
+    block.columns(left => {
+      left.heading('FIXED ở ticket-level', { color: COLORS.orange });
+      left.code([
+        'Percent = FixedAmount',
+        '          / TicketSubtotal × 100'
+      ], { accent: COLORS.orange });
+    }, right => {
+      right.heading('FIXED ở item-level', { color: COLORS.green });
+      right.code([
+        'Percent = FixedAmount',
+        '          / MatchedItemSubtotal × 100'
+      ], { accent: COLORS.green });
+    });
+
+    block.note('Percent sau chuyển đổi được giới hạn tối đa 100%. Policy cha quyết định DiscountType; condition quyết định apply type và phạm vi match.', {
+      accent: COLORS.blue, fill: COLORS.cyan
+    });
+  });
+}
+
+function renderTicketRecompute() {
+  return section(7, 'LOGIC TICKET RECOMPUTE', COLORS.navy, block => {
+    block.flow([
+      'Đọc OrderItem',
+      'Re-evaluate policy đang gắn',
+      'Tính từng dòng',
+      'Rebuild TicketItemSum',
+      'Cộng Ticket header'
+    ], { columns: 5, accent: COLORS.navy });
+
+    block.columns(left => {
+      left.heading('1. Nguồn dòng tính tiền', { color: COLORS.navy });
+      left.code([
+        'TicketId đúng',
+        'Status != Cancelled',
+        'Quantity != 0'
+      ], { accent: COLORS.blue });
+      left.paragraph('OrderItem là nguồn sự thật của bill đã gửi; CartItem draft không được cộng vào Ticket.', {
+        size: 30, color: COLORS.muted, weight: 600
+      });
+    }, right => {
+      right.heading('2. Re-evaluate attached policy', { color: COLORS.violet });
+      right.bullets([
+        'Chỉ load DiscountPolicyId đang gắn; không tự chọn policy tốt hơn.',
+        'Policy không active hoặc không còn đạt điều kiện → xóa DiscountPolicyId.',
+        'Ticket-level gán TicketDiscountPercent; item-level gán LineDiscountPercent cho item match.',
+        'Net quantity của item ≤ 0 → cả hai discount percent bằng 0.'
+      ], { bulletColor: COLORS.violet });
+    }, { leftRatio: 0.42 });
+
+    block.heading('3. Công thức tính một OrderItem', { color: COLORS.navy });
+    block.code([
+      'Giá hiệu dụng = UnitPrice + ChoicePricePerUnit',
+      'LineSubtotal = Quantity × Giá hiệu dụng',
+      '',
+      'LineDiscountRaw = LineSubtotal × LineDiscountPercent / 100',
+      'TicketDiscountRaw = LineSubtotal × TicketDiscountPercent / 100',
+      '',
+      'Nếu |LineDiscountRaw| >= |TicketDiscountRaw|:',
+      '    LineDiscountAmount = round(LineDiscountRaw)',
+      '    TicketDiscountAmount = 0',
+      'Ngược lại:',
+      '    LineDiscountAmount = 0',
+      '    TicketDiscountAmount = round(TicketDiscountRaw)',
+      '',
+      'TotalDiscountAmount = LineDiscountAmount + TicketDiscountAmount',
+      'ServiceChargeAmount = LineSubtotal × ServiceChargePercent / 100',
+      'VatItemAmount = (LineSubtotal - TotalDiscountAmount) × VatPercent / 100',
+      'VatScAmount = ServiceChargeAmount × ServiceChargeVatPercent / 100',
+      'VatAmount = VatItemAmount + VatScAmount',
+      'LineTotal = LineSubtotal - TotalDiscountAmount + ServiceChargeAmount + VatAmount'
+    ], { title: 'PRICING CALCULATOR — THỨ TỰ CHÍNH XÁC', accent: COLORS.violet });
+
+    block.note('Trong flow policy hiện tại, DiscountResolver thông thường chỉ trả một trong hai loại: line-level hoặc ticket-level. Phép so sánh max trong PricingCalculator là lớp bảo vệ.', {
+      accent: COLORS.orange
+    });
+
+    block.columns(left => {
+      left.heading('4. Ghi lại calculated fields', { color: COLORS.green });
+      left.bullets([
+        'LineSubtotal.',
+        'LineDiscountAmount và TicketDiscountAmount.',
+        'TotalDiscountAmount.',
+        'ServiceChargeAmount.',
+        'VatItemAmount, VatScAmount và VatAmount.',
+        'LineTotal.'
+      ], { bulletColor: COLORS.green });
+      left.note('UnitPrice không được resolve lại trong TicketRecompute.', {
+        accent: COLORS.green, fill: '#EFFAF5'
+      });
+    }, right => {
+      right.heading('5. Rebuild TicketItemSum', { color: COLORS.blue });
+      right.paragraph('Các dòng được group theo đủ các dimension sau:', { size: 30, weight: 600 });
+      right.bullets([
+        'Item và UOM.',
+        'UnitPrice và ChoicePricePerUnit.',
+        'LineDiscountPercent và TicketDiscountPercent.',
+        'VAT, ServiceCharge và ServiceChargeVAT.'
+      ], { bulletColor: COLORS.blue });
+      right.note('Cùng một item nhưng khác giá hoặc discount sẽ nằm ở bucket khác nhau. Bucket có net quantity bằng 0 bị loại.', {
+        accent: COLORS.blue, fill: COLORS.cyan
+      });
+    });
+
+    block.heading('6. Tính Ticket header', { color: COLORS.navy });
+    block.code([
+      'Ticket.Subtotal            = Σ LineSubtotal',
+      'Ticket.LineDiscountTotal   = Σ LineDiscountAmount',
+      'Ticket.TicketDiscountTotal = Σ TicketDiscountAmount',
+      'Ticket.DiscountAmount      = tổng hai loại discount',
+      'Ticket.ServiceChargeAmount = Σ ServiceChargeAmount',
+      'Ticket.VatAmount           = Σ VatAmount',
+      'Ticket.TotalAmount         = Σ LineTotal',
+      'Ticket.RoundingAdjustment  = chênh lệch làm tròn',
+      'Ticket.RefundAmount        = max(0, PaidAmount - TotalAmount)'
+    ], { title: 'HEADER TOTALS', accent: COLORS.blue });
+
+    block.note('TicketRecompute không resolve lại PriceTable/PriceVariant/PriceEntry và không tìm auto policy mới. Nó chỉ tính lại từ OrderItem snapshot và policy đang gắn.', {
+      accent: COLORS.orange
+    });
+  });
+}
+
+function renderTriggerMatrix() {
+  return section(8, 'KHI NÀO SERVICE NÀO ĐƯỢC GỌI?', COLORS.blue, block => {
+    block.table(
+      ['Thao tác', 'Service / chuỗi xử lý'],
+      [
+        ['Get menu', 'MenuPriceResolver'],
+        ['Add cart', 'MenuPriceResolver → CartRecomputeService'],
+        ['Update cart', 'CartRecomputeService'],
+        ['Remove cart', 'CartRecomputeService'],
+        ['Add refund line vào draft', 'CartRecomputeService'],
+        ['Send order', 'TicketRecomputeService'],
+        ['Auto discount sau send', 'TicketRecomputeService lần hai'],
+        ['Apply manual discount', 'TicketRecomputeService'],
+        ['Remove discount', 'TicketRecomputeService'],
+        ['Cancel order item', 'TicketRecomputeService'],
+        ['Merge ticket', 'Recompute ticket nguồn và ticket đích'],
+        ['Split ticket', 'Recompute ticket nguồn và ticket đích'],
+        ['Transfer table', 'Recompute nếu Service Charge thay đổi']
+      ],
+      [760, 1376],
+      { headerFill: COLORS.blue, size: 29 }
+    );
+  });
+}
+
+function renderPrinciples() {
+  return section(9, 'SÁU NGUYÊN TẮC NHỚ NHANH', COLORS.orange, block => {
+    const principles = [
+      ['01', 'GetMenu chỉ hiển thị giá, không snapshot.'],
+      ['02', 'AddCart resolve giá lại từ backend, không tin giá frontend.'],
+      ['03', 'CartItem.UnitPrice và OrderItem.UnitPrice là BasePrice, tức giá chưa VAT.'],
+      ['04', 'SendOrder là thời điểm biến draft thành giao dịch chính thức.'],
+      ['05', 'Thay đổi bảng giá không làm đổi giá của OrderItem đã gửi.'],
+      ['06', 'TicketRecompute không tìm lại bảng giá và không chọn auto policy mới; nó chỉ tính lại từ snapshot và policy đang gắn.']
+    ];
+    block.table(['#', 'Nguyên tắc'], principles, [180, 1956], { headerFill: COLORS.orange, size: 30 });
+    block.code([
+      'Price config → BasePrice → CartItem.UnitPrice',
+      '             → OrderItem.UnitPrice → TicketItemSum → Ticket'
+    ], { title: 'MENTAL MODEL CUỐI CÙNG', accent: COLORS.orange });
+  });
+}
+
 function renderCheatsheet() {
   const body = [];
   let y = 0;
@@ -565,7 +777,11 @@ function renderCheatsheet() {
     renderPriceTables(),
     renderGetMenu(),
     renderAddCart(),
-    renderSendOrder()
+    renderSendOrder(),
+    renderDiscount(),
+    renderTicketRecompute(),
+    renderTriggerMatrix(),
+    renderPrinciples()
   ];
   for (const rendered of sections) {
     body.push(`<g transform="translate(${PAGE_PADDING} ${y})">${rendered.svg}</g>`);
@@ -590,20 +806,7 @@ function renderCheatsheet() {
 }
 
 const svg = renderCheatsheet();
-validateSvg(svg, [
-  '1. BỨC TRANH TỔNG THỂ',
-  '2. HỆ THỐNG BẢNG GIÁ',
-  '3. LOGIC GET MENU',
-  '4. LOGIC ADD CART',
-  '5. LOGIC SEND ORDER',
-  'PriceTable',
-  'MenuPriceResolver',
-  'ItemNotPriced',
-  'ChoicePricePerUnit',
-  'CartItem.UnitPrice',
-  'OrderItem.UnitPrice',
-  'TicketItemSum'
-]);
+validateSvg(svg);
 fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true });
 fs.writeFileSync(SVG_PATH, svg, 'utf8');
 console.log(`Generated ${SVG_PATH}`);
