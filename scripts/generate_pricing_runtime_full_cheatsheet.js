@@ -309,12 +309,268 @@ function renderOverview() {
   });
 }
 
+function renderPriceTables() {
+  return section(2, 'HỆ THỐNG BẢNG GIÁ', COLORS.violet, block => {
+    block.columns(left => {
+      left.heading('Cấu trúc dữ liệu', { color: COLORS.violet });
+      left.code([
+        'PriceTable',
+        '└── PriceVariant',
+        '    ├── Khung giờ',
+        '    ├── Ngày trong tuần',
+        '    ├── Khu áp dụng',
+        '    └── PriceEntry',
+        '        ├── Item',
+        '        ├── Price',
+        '        └── IsVatIncluded'
+      ], { accent: COLORS.violet });
+    }, right => {
+      right.heading('Bước 1 — Chọn một PriceTable', { color: COLORS.violet });
+      right.bullets([
+        'IsActive = true.',
+        'BeginDate ≤ ngày hiện tại hoặc null.',
+        'EndDate ≥ ngày hiện tại hoặc null.'
+      ]);
+      right.heading('Nếu nhiều bảng cùng hiệu lực', { color: COLORS.violet, size: 32 });
+      right.bullets([
+        '1. Bảng có BeginDate.',
+        '2. BeginDate mới nhất.',
+        '3. CreatedAt mới nhất.'
+      ], { bulletColor: COLORS.violet });
+    }, { leftRatio: 0.44, fill: '#FBFAFF' });
+
+    block.columns(left => {
+      left.heading('Bước 2 — Lọc PriceVariant', { color: COLORS.blue });
+      left.bullets([
+        'Variant active và thuộc đúng PriceTable đã chọn.',
+        'Khớp khung giờ: BeginTime ≤ now < EndTime.',
+        'Khớp DayMask của ngày hiện tại.',
+        'AppliesToAllAreas hoặc có mapping đến Area của bàn.'
+      ]);
+      left.note('EndTime là exclusive: thời điểm đúng bằng EndTime không còn thuộc variant.', {
+        accent: COLORS.blue, fill: COLORS.cyan
+      });
+    }, right => {
+      right.heading('Bước 3 — Tính specificity', { color: COLORS.blue });
+      right.bullets([
+        'Có điều kiện thời gian: +1.',
+        'Có điều kiện ngày: +1.',
+        'Chỉ định khu cụ thể: +1.'
+      ]);
+      right.note('Chọn Spec cao nhất. Nếu hòa Spec thì chọn PriceVariant có CreatedAt mới nhất.', {
+        accent: COLORS.violet, fill: COLORS.lavender
+      });
+    }, { leftRatio: 0.52 });
+
+    block.heading('Ví dụ ưu tiên variant', { color: COLORS.violet });
+    block.table(
+      ['Variant', 'Thời gian', 'Ngày', 'Khu cụ thể', 'Spec'],
+      [
+        ['Giá mặc định', '0', '0', '0', '0'],
+        ['Giá khu VIP', '0', '0', '1', '1'],
+        ['Giá tối khu VIP', '1', '0', '1', '2'],
+        ['Giá cuối tuần tối khu VIP', '1', '1', '1', '3']
+      ],
+      [770, 340, 280, 420, 326],
+      { headerFill: COLORS.violet, size: 27 }
+    );
+
+    block.columns(left => {
+      left.heading('IsVatIncluded = true', { color: COLORS.green });
+      left.code([
+        'RawPrice = giá đã bao gồm VAT',
+        'BasePrice = RawPrice / (1 + VAT%)',
+        'DisplayPrice = RawPrice'
+      ], { accent: COLORS.green });
+    }, right => {
+      right.heading('IsVatIncluded = false', { color: COLORS.orange });
+      right.code([
+        'RawPrice = giá chưa VAT',
+        'BasePrice = RawPrice',
+        'DisplayPrice = RawPrice × (1 + VAT%)'
+      ], { accent: COLORS.orange });
+    });
+
+    block.note('BasePrice là giá chưa VAT dùng để snapshot vào giao dịch. DisplayPrice là giá hiển thị đã VAT nhưng chưa gồm Service Charge.', {
+      accent: COLORS.orange
+    });
+  });
+}
+
+function renderGetMenu() {
+  return section(3, 'LOGIC GET MENU', COLORS.blue, block => {
+    block.flow([
+      'Cashier chọn bàn',
+      'Lấy Area',
+      'Category + Item active',
+      'MenuPriceResolver',
+      'Tồn kho + Area lock',
+      'Trả menu'
+    ], { columns: 3 });
+
+    block.heading('Thứ tự backend xử lý', { color: COLORS.blue });
+    block.columns(left => {
+      left.bullets([
+        '1. Đọc bàn và khu của bàn.',
+        '2. Đọc category hiển thị trong khu và bổ sung ancestor còn thiếu.',
+        '3. Đọc item active thuộc các category đó.',
+        '4. Gọi MenuPriceResolver bằng AreaId, thời gian hiện tại và danh sách ItemId.'
+      ], { bulletColor: COLORS.blue });
+    }, right => {
+      right.bullets([
+        '5. Chuyển RawPrice thành BasePrice và DisplayPrice.',
+        '6. Kiểm tra CurrentQty − ReservedQty, ItemAreaLock và khóa component/modifier của set menu.',
+        '7. Trả category, item, giá, availability và set-menu specifications về cashier.'
+      ], { bulletColor: COLORS.violet });
+    });
+
+    block.code([
+      'Request context: Table → AreaId + Current time + ItemIds',
+      'Shared service:  MenuPriceResolver.ResolveAsync(...)',
+      'Result:          RawPrice → MenuPricing → BasePrice + DisplayPrice'
+    ], { title: 'PRICE RESOLUTION', accent: COLORS.blue });
+
+    block.note('Item không có PriceEntry phù hợp sẽ không xuất hiện trên menu. GetMenu chỉ đọc dữ liệu và không ghi database.', {
+      accent: COLORS.orange
+    });
+  });
+}
+
+function renderAddCart() {
+  return section(4, 'LOGIC ADD CART', COLORS.green, block => {
+    block.flow([
+      'Client chọn món',
+      'Backend resolve giá lại',
+      'Validate món / set menu',
+      'Snapshot CartItem',
+      'CartRecompute'
+    ], { columns: 5, accent: COLORS.green });
+
+    block.columns(left => {
+      left.heading('1–3. Validation và resolve giá', { color: COLORS.green });
+      left.bullets([
+        'Ticket tồn tại, đang OPEN và người dùng giữ table operation lock.',
+        'Item active và không bị khóa tại Area của ticket.',
+        'Backend gọi lại MenuPriceResolver bằng ticket.AreaId và thời gian hiện tại.',
+        'Backend không tin giá frontend. Không còn giá phù hợp → ItemNotPriced.'
+      ], { bulletColor: COLORS.green });
+    }, right => {
+      right.heading('4. Validate set menu', { color: COLORS.violet });
+      right.bullets([
+        'Main component bắt buộc và choice category membership.',
+        'MinChoice / MaxChoice.',
+        'Modifier membership và Min/Max quantity.',
+        'Component/modifier có bị khóa tại khu hay không.',
+        'ChoicePricePerUnit = Σ ExtraPrice × ModifierQuantity.'
+      ], { bulletColor: COLORS.violet });
+    }, { leftRatio: 0.5 });
+
+    block.heading('5–6. Draft Order và merge rules', { color: COLORS.blue });
+    block.table(
+      ['Trường hợp', 'Cách xử lý'],
+      [
+        ['Món thường, không ghi chú', 'Có thể gộp theo ItemId.'],
+        ['Set menu', 'Chỉ gộp nếu toàn bộ main component, choice và modifier giống nhau.'],
+        ['Có ghi chú', 'Tạo một CartItem riêng.'],
+        ['Món thường đã có trong draft', 'Khi gộp thêm có thể giữ UnitPrice snapshot cũ dù variant vừa thay đổi.']
+      ],
+      [720, 1416],
+      { headerFill: COLORS.green, size: 28 }
+    );
+
+    block.columns(left => {
+      left.heading('7. Snapshot vào CartItem', { color: COLORS.green });
+      left.code([
+        'CartItem.UnitPrice = BasePrice',
+        'CartItem.ChoicePricePerUnit',
+        'CartItem.VatPercent',
+        'CartItem.ServiceChargePercent',
+        'CartItem.ServiceChargeVatPercent'
+      ], { accent: COLORS.green });
+    }, right => {
+      right.heading('8. CartRecompute', { color: COLORS.blue });
+      right.bullets([
+        'Tính LineSubtotal, Service Charge, VAT item, VAT SC, VAT tổng và LineTotal cho draft.',
+        'LineDiscountPercent và TicketDiscountPercent của draft luôn bằng 0.',
+        'Add cart chưa thay đổi tổng tiền chính thức của Ticket; Ticket chỉ tổng hợp OrderItem đã gửi.'
+      ], { bulletColor: COLORS.blue });
+    });
+  });
+}
+
+function renderSendOrder() {
+  return section(5, 'LOGIC SEND ORDER', COLORS.orange, block => {
+    block.flow([
+      'Draft CartItem',
+      'Validate lần cuối',
+      'Snapshot routing',
+      'Tạo OrderItem',
+      'TicketRecompute #1',
+      'Auto discount + Recompute #2'
+    ], { columns: 3, accent: COLORS.orange });
+
+    block.columns(left => {
+      left.heading('1. Validation trước khi gửi', { color: COLORS.orange });
+      left.bullets([
+        'Ticket OPEN, Order DRAFT và caller giữ table operation lock.',
+        'Item chính và component set menu không bị khóa tại Area.',
+        'Low-stock gate kiểm tra tồn khả dụng trước khi gửi.',
+        'Partial send giữ batch hiện tại cho dòng gửi ngay và chuyển dòng còn lại sang draft mới.'
+      ], { bulletColor: COLORS.orange });
+    }, right => {
+      right.heading('2–3. Snapshot giao dịch', { color: COLORS.violet });
+      right.bullets([
+        'Snapshot kitchen station cho item chính và từng set component.',
+        'Copy Quantity, UnitPrice, ChoicePricePerUnit, VAT, SC và SC VAT.',
+        'Copy ItemName, UomName, set-menu details và original refund link nếu có.',
+        'Tạo OrderItem.Status = PENDING.'
+      ], { bulletColor: COLORS.violet });
+    });
+
+    block.heading('4–5. Commit batch gửi và tính ticket lần đầu', { color: COLORS.blue });
+    block.bullets([
+      'Xóa các CartItem đã gửi; Order chuyển sang SENT.',
+      'Enqueue kitchen print jobs từ các OrderItem vừa tạo.',
+      'TicketRecompute lần 1 tính lại ticket từ toàn bộ OrderItem hiện tại.'
+    ], { bulletColor: COLORS.blue });
+
+    block.columns(left => {
+      left.heading('6. Auto discount selection', { color: COLORS.orange });
+      left.bullets([
+        'Đọc policy IsActive = true và IsAutoApply = true.',
+        'Nếu Ticket.IsDiscountManual = true thì bỏ qua auto apply.',
+        'Evaluate điều kiện theo Ticket.Subtotal, Area và item buckets.',
+        'Trong policy và giữa các policy: chọn DiscountValue raw lớn nhất.'
+      ], { bulletColor: COLORS.orange });
+    }, right => {
+      right.heading('7. Recompute lần hai', { color: COLORS.green });
+      right.bullets([
+        'Gắn policy thắng vào Ticket.DiscountPolicyId.',
+        'TicketRecompute lần 2 chuyển policy thành line/ticket percent và tính lại tiền.',
+        'Nếu không có auto policy match thì không có lần recompute thứ hai.'
+      ], { bulletColor: COLORS.green });
+    });
+
+    block.note('Caveat: current auto selection so sánh raw DiscountValue, không so lợi ích tiền thực tế. Tránh để policy % và FIXED khác đơn vị cùng match một ticket.', {
+      accent: COLORS.orange
+    });
+  });
+}
+
 function renderCheatsheet() {
   const body = [];
   let y = 0;
-  const overview = renderOverview();
-  body.push(`<g transform="translate(${PAGE_PADDING} ${y})">${overview.svg}</g>`);
-  y += overview.height + SECTION_GAP;
+  const sections = [
+    renderOverview(),
+    renderPriceTables(),
+    renderGetMenu(),
+    renderAddCart(),
+    renderSendOrder()
+  ];
+  for (const rendered of sections) {
+    body.push(`<g transform="translate(${PAGE_PADDING} ${y})">${rendered.svg}</g>`);
+    y += rendered.height + SECTION_GAP;
+  }
 
   const headerHeight = 330;
   const totalHeight = headerHeight + y + PAGE_PADDING;
@@ -334,7 +590,20 @@ function renderCheatsheet() {
 }
 
 const svg = renderCheatsheet();
-validateSvg(svg, ['1. BỨC TRANH TỔNG THỂ', 'PriceTable', 'CartItem.UnitPrice', 'OrderItem.UnitPrice', 'TicketItemSum']);
+validateSvg(svg, [
+  '1. BỨC TRANH TỔNG THỂ',
+  '2. HỆ THỐNG BẢNG GIÁ',
+  '3. LOGIC GET MENU',
+  '4. LOGIC ADD CART',
+  '5. LOGIC SEND ORDER',
+  'PriceTable',
+  'MenuPriceResolver',
+  'ItemNotPriced',
+  'ChoicePricePerUnit',
+  'CartItem.UnitPrice',
+  'OrderItem.UnitPrice',
+  'TicketItemSum'
+]);
 fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true });
 fs.writeFileSync(SVG_PATH, svg, 'utf8');
 console.log(`Generated ${SVG_PATH}`);
