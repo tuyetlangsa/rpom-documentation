@@ -1,6 +1,6 @@
 # Printing & Devices
 
-> **Source-code verified**: 2026-08-15
+> **Source-code verified**: 2026-08-24
 
 ## 1. Overview
 
@@ -454,10 +454,25 @@ mutates, so change tracking bought nothing but overhead). Response shape and dat
 
 | PrintType | Data source | Money fields | Payments |
 |---|---|---|---|
-| `BEP` | `OrderItem` / `OrderItemDetail` (`HandleBepAsync`, `GetPrintData.cs:79-180`) | N/A — no ticket header | `null` |
-| `KIEM_MON` | `TicketItemSum` + `Ticket` header (`HandleKiemMonAsync`, `:182-239`) | all zeroed | `null` |
-| `TAM_TINH` | `TicketItemSum` + `Ticket` header, live rows (`HandleProvisionalBillAsync`, `:241-297`) | live | `null` |
-| `KET_THUC` | `TicketInvoice` + `TicketInvoiceLine`, immutable close-time snapshot (`HandleFinalBillAsync`, `:299-372`) | snapshot | live `TicketPaymentDetails` (Status=Success) |
+| `BEP` | `OrderItem` / `OrderItemDetail` (`HandleBepAsync`, `GetPrintData.cs:81-192`) | N/A — no ticket header | `null` |
+| `KIEM_MON` | `TicketItemSum` + `Ticket` header (`HandleKiemMonAsync`, `:194-256`) | all zeroed | `null` |
+| `TAM_TINH` | `TicketItemSum` + `Ticket` header, live rows (`HandleProvisionalBillAsync`, `:258-319`) | live | `null` |
+| `KET_THUC` | `TicketInvoice` + `TicketInvoiceLine`, immutable close-time snapshot (`HandleFinalBillAsync`, `:321-399`) | snapshot | live `TicketPaymentDetails` (Status=Success) |
+
+Every `Items` element uses the flat `GetPrintData.ItemLine` contract. In addition to item name,
+quantity, UOM, unit price, total amount, display order, set-menu name and notes, each line exposes:
+
+| JSON field | Meaning | `TAM_TINH` source | `KET_THUC` source |
+|---|---|---|---|
+| `discountAmount` | Total line + ticket discount amount allocated to the bucket | `TicketItemSum.TotalDiscount` | `TicketInvoiceLine.TotalDiscount` |
+| `lineDiscountPercent` | Effective line discount percentage | `TicketItemSum.LineDiscountPercent` | `TicketInvoiceLine.LineDiscountPercent` |
+| `ticketDiscountPercent` | Effective ticket discount percentage | `TicketItemSum.TicketDiscountPercent` | `TicketInvoiceLine.TicketDiscountPercent` |
+| `vatPercent` | Snapshotted item VAT rate; receipt `VAT` column source | `TicketItemSum.VatPercent` | `TicketInvoiceLine.VatPercent` |
+| `vatAmount` | Total line VAT, including any VAT on service charge | `TicketItemSum.TotalVat` | `TicketInvoiceLine.VatAmount` |
+
+All five fields are non-null decimals. `BEP` and `KIEM_MON` return explicit zeroes. Receipt templates
+must bind these values directly: item VAT is calculated after discount by the backend, while VAT on
+service charge is calculated separately and included in `vatAmount`.
 
 **BEP (kitchen slip)**:
 - `Shop` — restaurant name/address/phone/tax from ConfigValues
@@ -471,21 +486,25 @@ mutates, so change tracking bought nothing but overhead). Response shape and dat
   money field (`Subtotal`, `DiscountAmount`, `ServiceChargeAmount`, `VatAmount`, `TotalAmount`,
   `RoundingAdjustment`, `PaidAmount`, `ChangeAmount`) is hard-zeroed — an item-check slip lists what's on the
   table, not what it costs
-- `Items` — from `TicketItemSum` ordered by DisplayOrder, `UnitPrice`/`TotalAmount` zeroed
+- `Items` — from `TicketItemSum` ordered by DisplayOrder; `UnitPrice`, `TotalAmount`,
+  `discountAmount`, `lineDiscountPercent`, `ticketDiscountPercent`, `vatPercent`, and `vatAmount`
+  are all zeroed
 - `Payments` — `null`
 
 **TAM_TINH (provisional bill)**:
 - `Shop` — restaurant info
 - `Ticket` — full live header, read directly off the `Ticket` row (still open, can still change)
-- `Items` — from `TicketItemSum` ordered by DisplayOrder, real prices
+- `Items` — from live `TicketItemSum` rows ordered by DisplayOrder, including real prices and the
+  five per-line discount/VAT fields documented above
 - `Payments` — `null` (no payment has necessarily happened yet)
 
 **KET_THUC (final bill)**:
 - `Shop` — restaurant info
 - `Ticket` — read from `TicketInvoice`, the immutable snapshot written at ticket-close time, not the live
   `Ticket`/`TicketItemSum` rows; `AreaName` requires a join to `Area` because `TicketInvoice` stores only
-  `AreaId` (`GetPrintData.cs:314-319`)
-- `Items` — from `TicketInvoiceLine` ordered by DisplayOrder
+  `AreaId` (`GetPrintData.cs:336-341`)
+- `Items` — from immutable `TicketInvoiceLine` rows ordered by DisplayOrder, including the five
+  close-time discount/VAT snapshot fields documented above
 - `Payments` — successful payment details with method name and amount, still read live from
   `TicketPaymentDetails` (payments are not part of the invoice snapshot)
 
